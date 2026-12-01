@@ -28,13 +28,15 @@ The cost of every run before you press the button, a spending history, and image
   its result.
 - Renaming a node to the name it already had no longer adds an undo step, and a page that is newer than the running
   server says that Lepton needs restarting.
+- **One way to start.** Lepton starts with `npm start` in its folder. The `Start Lepton` files are no longer part of
+  the download.
 
 The changelog has every change in full.
 
 ## Getting it running
 
-Install Node.js (18 or newer), double-click `Start Lepton.command` (Mac) or `Start Lepton.bat` (Windows), or run
-`npm start` in the folder. Add a key in Settings and the model lists fill in. The README has the full guide, including
+Install Node.js (18 or newer), run `npm start` in the folder and open the address it prints. Add a key in Settings
+and the model lists fill in. The README has the full guide, including
 how to do it with an AI assistant.
 
 ## Everything in the app

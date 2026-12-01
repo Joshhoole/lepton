@@ -63,10 +63,6 @@ If something goes wrong:
 - `npm: command not found` — Node.js isn't installed, or the terminal was opened before installing it. Close the
   terminal and open a new one.
 - A different address than 3141 is printed — that port was busy; use whatever address is shown.
-- **Double-click launchers.** `Start Lepton.command` (Mac) and `Start Lepton.bat` (Windows) start the app and open
-  the browser for you. On a Mac, a copy downloaded from the internet may refuse to open the first time: right-click
-  the file and choose **Open** once, and if it says you don't have permission, run this in a terminal from the Lepton
-  folder once: `chmod +x "Start Lepton.command"`. Either way, `npm start` always works.
 - Everything opens but the model lists are empty — no key has been added yet.
 
 ### Route 2 · With an AI coding assistant
@@ -482,6 +478,5 @@ public/js/             state, canvas, nodes, groups, grouptabs (the group tabs),
                        links (Link in and Link out), combine (join texts into one),
                        cost (the figure on a node), spend (Settings → Spending), tips (hints)
 public/catalog-api.json  fallback model catalogue
-Start Lepton.command   Mac launcher   ·   Start Lepton.bat   Windows launcher
 RELEASE-NOTES.md       what each version added
 ```

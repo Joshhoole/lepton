@@ -904,7 +904,7 @@ function listen(port, attempt = 0) {
     console.log(`\n  ℓ Lepton is running → http://localhost:${port}\n`);
     if (port !== PORT) console.log(`  (port ${PORT} was busy)`);
     for (const pid of Object.keys(PROVIDERS)) console.log(`  ${PROVIDERS[pid].name.padEnd(14)} ${keyFor(pid) ? 'key set' : 'no key (add it in Settings)'}`);
-    // The launchers set LEPTON_OPEN so the browser opens at whatever port was actually free.
+    // With LEPTON_OPEN set, the browser opens at whatever port was actually free.
     if (process.env.LEPTON_OPEN) {
       const url = `http://localhost:${port}`;
       const cmd = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
