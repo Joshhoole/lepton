@@ -10,25 +10,31 @@ computer. Named after the elementary particle.
 
 **What it does**
 
-- **One board for the whole pipeline.** Prompt, Image, Video, LLM, Prompt batch, Compare, Preview, Media and Skill
-  nodes, wired together by dragging. Drop a node onto a connection to splice it in.
+- **One board for the whole pipeline.** Prompt, Image, Video, Audio, LLM, Prompt batch, Combine, Compare, Preview,
+  Media, Skill and Link nodes, wired together by dragging. Drop a node onto a connection to splice it in.
+- **Know the cost first.** Every node that spends money shows what its next run is expected to cost, and
+  Settings → Spending keeps a history of what you have spent.
 - **Bring your own providers.** Higgsfield, Google Gemini, OpenAI, Anthropic, Kie.ai and fal.ai, each with your own
   key. Model lists come live from the provider, so new models appear the day they ship.
 - **Nothing gets lost.** Every generation is kept in the node's history, runs survive a page refresh without
   re-spending credits, and projects save to plain folders you can back up or move.
-- **Precise about references.** Type `@` in a prompt to point at a connected image (`@image 2`); tags follow their
-  image when you rewire.
+- **Precise about references.** Type `@` in a prompt to point at a connected image by number (`@image 2`) or by its
+  name (`@castle gate`); tags follow their image when you rewire.
 - **Built for comparing.** Slide, overlay or difference two takes; download a selection as one zip; copy, paste and
   group nodes; fold a group into a card and keep wiring to it.
 - **Teach it your knowledge.** Install skills (folders of instructions and reference files) and connect them to any
   LLM node.
+
+**What's new:** the [release notes](RELEASE-NOTES.md) cover the current version, and the [changelog](CHANGELOG.md)
+has every change. Found a problem or have an idea? Open an [issue](https://github.com/Joshhoole/lepton/issues).
 
 ## Getting started
 
 Lepton runs on your own computer and opens in your browser. The only requirement is **Node.js 18 or newer**; there is
 nothing else to install and no account to create. Pick whichever of the three routes below suits you.
 
-**Get the folder.** Download the zip and unzip it, or clone it with Git:
+**Get the folder.** Download the zip from the [latest release](https://github.com/Joshhoole/lepton/releases/latest)
+and unzip it, or clone it with Git:
 
 ```bash
 git clone https://github.com/Joshhoole/lepton.git
@@ -104,7 +110,7 @@ Open Settings (gear, top right). Each provider has its own card; add a key for t
 | Google Gemini | https://aistudio.google.com/apikey | Nano Banana 2 / Nano Banana Pro image models, Veo video, Gemini models for the LLM node (reads images, video and audio) |
 | OpenAI | https://platform.openai.com/api-keys | GPT Image models, Sora video, GPT models for the LLM node (reads images; audio is transcribed first; no video input) |
 | Higgsfield | https://console.higgsfield.ai (Key ID + Secret) | Seedance, Kling, Wan, Soul, Grok Imagine, LTX, MiniMax, PixVerse and the rest of the Higgsfield catalogue |
-| Kie.ai | https://kie.ai/api-key | One key for many models: Nano Banana Pro / 2, Seedream 4.5 / 5, GPT Image 2, Flux 2, Seedance 2 / 2.5, Kling 3.0, Grok Imagine, Wan 2.7, Hailuo 2.3, Topaz image / video upscaling, and ElevenLabs speech for the Audio node. Extra model ids from docs.kie.ai can be added in Settings |
+| Kie.ai | https://kie.ai/api-key | One key for many models: Nano Banana Pro / 2, Seedream 4.5 / 5, GPT Image 2, Flux 2, Seedance 2 / 2.5, Kling 3.0 / 4.0, Grok Imagine, Wan 2.7, Hailuo 2.3, Topaz image / video upscaling, and Gemini and ElevenLabs speech for the Audio node. Extra model ids from docs.kie.ai can be added in Settings |
 | fal.ai | https://fal.ai/dashboard/keys | Nano Banana, Flux, Seedream, Veo 3.1, Kling 3, Seedance, Hailuo, Wan, LTX and Topaz upscaling, with controls read from fal's own model descriptions. Any other model id from fal.ai/models can be added in Settings |
 
 Keys are checked against the provider before being saved to `.lepton.json` next to the app (owner-only permissions,
@@ -123,7 +129,7 @@ that a newer one of the same family and task has replaced; untick it to see ever
 | Prompt | A text box. Connect its output to Image or Video nodes. Several prompts into one node are joined. Every text box in Lepton grows with its text and can be pulled taller by its bottom-right corner (double-click the corner to let it fit the text again). |
 | Image | Model, aspect ratio, resolution / quality, background (when the model supports it), batch of 1–4. Inputs: prompt, reference images. Keeps a history of past runs (see below). |
 | Video | Model, aspect ratio, resolution / mode, duration, sound toggle. Inputs: prompt, start frame, end frame, references (ports appear only when the model supports them). |
-| Audio | Speech from text, through ElevenLabs on Kie.ai. Pick a model, a voice (the ▶ beside the list plays a sample), and set stability, similarity, style and speed. Inputs: text, typed or from a Prompt, LLM or Prompt batch (one clip per prompt). Output: audio, which connects to Preview, an LLM, or a Video model that takes audio. See Audio below. |
+| Audio | Speech from text with a Kie.ai key, in Gemini or ElevenLabs voices. Pick a model and a voice, and the controls follow the model. Inputs: text, typed or from a Prompt, LLM or Prompt batch (one clip per prompt). Output: audio, which connects to Preview, an LLM, or a Video model that takes audio. See Audio below. |
 | LLM | Give it an instruction and connect any mix of prompt text, images, video or audio. The model's text output feeds the next node's prompt, so it can describe a frame, rewrite a brief into a Seedance prompt, or plan a shot from a reference clip. |
 | Prompt batch | Feed it an LLM (or Prompt) node whose text contains several prompts. It splits them (numbered lists, headings, bullets, blank lines or a custom separator). Connect its "All prompts" header port to one Image or Video node and that node generates every prompt at once with the same settings, one result per prompt; a Preview shows them as tiles (click one to look closer). Each row also has its own output, a pop-out button that turns that prompt into its own Prompt node, and "Image per prompt" / "Video per prompt" still create one generator per prompt. |
 | Preview | Shows every result of the connected node. Click to enlarge, import back to the board, or download. Like a Media node it has no panel: the picture is the node. |
@@ -146,7 +152,7 @@ numbered thumbnails under the node's ports shows which is which; hover a thumbna
 image. Type `@` in a prompt to pick one from a list (arrow
 keys and Enter, or click); hovering an entry outlines that image on the board, and clicking a thumbnail in the strip
 inserts its tag. This works in Prompt nodes (the list shows the images of the node the prompt feeds), in the prompt box
-of Image and Video nodes, in LLM instructions and in Scene Builder sections. Video nodes also offer `@start frame`,
+of Image and Video nodes, and in LLM instructions. Video nodes also offer `@start frame`,
 `@end frame` and `@video 1`; LLM nodes offer `@video 1` and `@audio 1`. Tags are tinted green when they point at
 something connected and red when they do not. If a connection is removed or re-made, the tags in the prompt are
 rewritten so they keep pointing at the same images; a tag whose image is gone becomes `@image ?`. Generate stops with
