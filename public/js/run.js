@@ -1,7 +1,7 @@
 // Execution engine: resolves a generator node's inputs, submits jobs, polls them, and cascades upstream.
 import { state, bus, incoming, outgoing, isGen, isLLM, isRunnable, save, NODE_TYPES } from './state.js';
 import { api } from './api.js';
-import { loadSchema, schemaParam, soundParam, AUTO, isAspectParam, resolveAuto } from './models.js';
+import { loadSchema, schemaParam, soundParam, soundOn, AUTO, isAspectParam, resolveAuto } from './models.js';
 import { splitPrompts } from './split.js';
 import { resolveMentions } from './mentions.js';
 import { joinPieces, recomputeCombine } from './combine.js';
@@ -253,6 +253,8 @@ async function executeLLM(node, cascade) {
   const system = (node.data.system || '').trim();
   // "@image 2" must point at something connected; the attachments are then labelled so the model can tell them apart.
   const mt = resolveMentions(node, [prompt, instructions].filter(Boolean).join('\n\n'), { lenient: true });
+  // A picture mentioned by its name is passed on by its number, which is what the attachments are labelled with.
+  const numbered = (t) => { try { return t ? resolveMentions(node, t, { lenient: true }).text : t; } catch { return t; } };
   const medias = [];
   for (const e of incoming(node.id, 'media')) {
     const src = state.nodes[e.from]; if (!src) continue;
@@ -264,7 +266,7 @@ async function executeLLM(node, cascade) {
   if (!instructions && !prompt && !medias.length) throw new Error('Tell the model what to do, or connect a prompt or some media.');
   node.data.status = 'running'; node.data.error = null;
   bus.emit('status', node.id);
-  const r = await api.complete(node.data.model, { system, instructions, prompt, medias, skills, params: node.data.params || {} });
+  const r = await api.complete(node.data.model, { system: numbered(system), instructions: numbered(instructions), prompt: numbered(prompt), medias, skills, params: node.data.params || {} });
   node.data.pendingJob = r.jobId;
   save(true);
   if (stopping.has(node.id)) await settleStop(node);
@@ -300,7 +302,10 @@ async function executeTemplate(node, cascade) {
     lines.push('', sec.label.toUpperCase(), text);
   }
   if (!anything) throw new Error('Give the template something to work with: at least a scene context or a reference image.');
-  resolveMentions(node, lines.join('\n'), { lenient: true }); // stops here if a section mentions an image that is not connected
+  { // stops here if a section mentions an image that is not connected; names are passed on as numbers
+    const said = resolveMentions(node, lines.join('\n'), { lenient: true }).text.split('\n');
+    if (said.length === lines.length) lines.splice(0, lines.length, ...said);
+  }
   if (imageLines.length) lines.push('', 'REFERENCE IMAGES (attached in this order; refer to them as @Image N)', imageLines.join('\n'));
   if (spec.instruction) lines.push('', spec.instruction);
   node.data.status = 'running'; node.data.error = null;
@@ -312,16 +317,17 @@ async function executeTemplate(node, cascade) {
   await finishLLM(node);
 }
 
-// Poll an LLM job to completion and store its text.
-async function finishLLM(node) {
+// Poll an LLM job to completion and store its text. `tidy`, when given, gets the text first.
+async function finishLLM(node, tidy) {
   let failures = 0;
   for (;;) {
     let j;
     try { j = await api.job(node.data.pendingJob); failures = 0; }
     catch (e) { if (e.code === 'NO_JOB' || ++failures > 20) throw new Error(e.code === 'NO_JOB' ? 'This run is no longer tracked by the server.' : e.message); await sleep(POLL_MS); continue; }
     if (j.status === 'completed') {
-      node.data.output = (j.text || '').trim();
+      node.data.output = tidy ? tidy((j.text || '').trim()) : (j.text || '').trim();
       node.data.status = 'done'; delete node.data.pendingJob;
+      if (j.cost) node.data.lastCost = { usd: j.cost.usd, exact: !!j.cost.exact }; // what the provider says this run used
       bus.emit('status', node.id); bus.emit('llm:output', node.id); bus.emit('prompt:change', node.id);
       save(true);
       return;
@@ -370,6 +376,7 @@ async function execute(node, cascade) {
   const imageRatio = autoKeys.length ? await connectedImageRatio(node) : null;
   const sp = soundParam(schema);
   if (sp && params[sp.key] === undefined) params[sp.key] = schemaParam(schema, sp.key).default;
+  if (sp && params[sp.key] !== undefined) params[sp.key] = soundOn(params[sp.key]) ? sp.on : sp.off; // in the form this model takes
   const ratios = new Set();
   const paramSets = prompts.map((p, i) => {
     const ps = { ...params };
@@ -468,6 +475,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // After a reload, pick up any jobs that were still running.
 export function resumeAll() {
   for (const node of Object.values(state.nodes)) {
+    if (inflight.has(node.id)) continue; // already being watched
     if (isLLM(node) && node.data.pendingJob) {
       const p = (async () => {
         node.data.status = 'running'; bus.emit('status', node.id);

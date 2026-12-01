@@ -1,5 +1,6 @@
 // Anthropic API: Claude models for the LLM node (Messages API, raw HTTP to keep the app dependency-free).
 const { fetchJson, localFile, b64, ApiError, P } = require('./common.js');
+const { llmPrice } = require('./prices.js');
 
 const BASE = 'https://api.anthropic.com/v1';
 const hdr = (key) => ({ 'x-api-key': key, 'anthropic-version': '2023-06-01' });
@@ -38,7 +39,10 @@ async function verify(key) {
 async function generate() { throw new ApiError('Anthropic models generate text only. Use them in an LLM node.'); }
 async function job(key, id) { return { id, status: 'failed', error: 'Not a generation job' }; }
 
-async function complete(key, model, { system, instructions, prompt, medias = [], params = {} }) {
+// `history` makes it a conversation (the Chat node): the turns so far, oldest first, as { role, text }. What is attached
+// rides on the first thing the user said, so the opening of the request is word for word the same on every turn and
+// Claude can read it from its cache instead of being billed for it in full each time.
+async function complete(key, model, { system, instructions, prompt, medias = [], params = {}, history = null }) {
   const id = model.replace(/^anthropic:/, '');
   const content = [];
   for (const m of medias) {
@@ -48,16 +52,28 @@ async function complete(key, model, { system, instructions, prompt, medias = [],
     else throw new ApiError('Claude reads images but not video or audio. Use a Gemini model for those inputs, or connect an image.');
   }
   const userText = [prompt, instructions].filter(Boolean).join('\n\n') || 'Describe the input.';
+  const attached = content.slice();
   content.push({ type: 'text', text: userText });
-  const body = { model: id, max_tokens: 16000, messages: [{ role: 'user', content }] };
-  if (system) body.system = system;
+  let messages = [{ role: 'user', content }];
+  if (Array.isArray(history)) {
+    const past = history.filter((h) => h && h.text).map((h) => ({ role: h.role === 'assistant' ? 'assistant' : 'user', content: [{ type: 'text', text: String(h.text) }] }));
+    const first = past.findIndex((m) => m.role === 'user');
+    if (first >= 0) { past[first].content = [...attached, ...past[first].content]; messages = [...past, { role: 'user', content: [{ type: 'text', text: userText }] }]; }
+    else messages = [...past, { role: 'user', content }];
+    const last = messages[messages.length - 1].content; last[last.length - 1] = { ...last[last.length - 1], cache_control: { type: 'ephemeral' } };
+  }
+  const body = { model: id, max_tokens: 16000, messages };
+  if (system) body.system = Array.isArray(history) ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] : system;
   if (params.temperature !== undefined && !/opus-5|fable|sonnet-5|opus-4-[78]/.test(id)) body.temperature = Number(params.temperature);
   const r = await fetchJson(`${BASE}/messages`, { method: 'POST', headers: hdr(key), body, timeoutMs: 600000 });
   if (r.stop_reason === 'refusal') throw new ApiError(`Claude declined this request${r.stop_details?.explanation ? `: ${r.stop_details.explanation}` : '.'}`);
   const text = (r.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('').trim();
   if (!text) throw new ApiError('The model returned nothing.');
-  return { text };
+  // What it used, for the cost. Claude counts what it read from or wrote to its cache apart from the rest of the input.
+  const u = r.usage || {};
+  return { text, usage: { fresh: u.input_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0, out: u.output_tokens || 0 } };
 }
+const price = async (key, model, ctx) => llmPrice('anthropic', model.job_type.replace(/^anthropic:/, ''), ctx);
 
 module.exports = {
   id: 'anthropic', name: 'Anthropic', short: 'Claude',
@@ -66,6 +82,6 @@ module.exports = {
   fields: [{ name: 'key', label: 'API key', placeholder: 'Add your API key', secret: true }],
   parseKey: (f) => (f.key || '').trim(),
   keyHint: (k) => `${k.slice(0, 10)}…${k.slice(-4)}`,
-  verify, listModels, generate, job, complete,
+  verify, listModels, generate, job, complete, price,
   accepts: { image: true, video: false, audio: false },
 };

@@ -1,20 +1,53 @@
 // Mentions: "@image 2" in a prompt points at one of the images connected to the node that will use that prompt.
 // Tags follow connection order. Typing "@" in a prompt lists what is connected; the text stays plain and portable.
-import { state, bus, incoming, outgoing, isGen, isLLM, save, removeEdge, reorderEdges, NODE_TYPES } from './state.js';
+// An image can also be mentioned by its name ("@exterior castle gate"): the name its node was given, or the name
+// of its file. The model is still told "image 2"; the name is for whoever reads the prompt.
+import { state, bus, incoming, outgoing, isGen, isLLM, save, removeEdge, reorderEdges, nameOf, givenName, fileBase, renameNode } from './state.js';
 import { nodeEl, renderEdges } from './canvas.js';
 import { showPeek, hidePeek, peekSuppressed } from './peek.js';
 import { picture, clip } from './thumbs.js';
 
-const mentionRe = () => /(?<![\w@.])@(image|video|audio)[  ]?(\d{1,3}|\?)(?!\w)|(?<![\w@.])@(start|end)[  ]?frame\b/gi;
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
-const titleOf = (n) => n.data.title || NODE_TYPES[n.type].title;
+const titleOf = (n) => nameOf(n);
+
+// ---------- names that can be mentioned ----------
+// One pattern finds both kinds of mention. Groups: 1 a name, 2 and 3 "image" and its number, 4 "start" or "end".
+// Names come first and longest first, so a picture called "image 2 final" is not read as "@image 2".
+const SP = '[ \\u00a0]';
+const rx = (s) => s.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&');
+const norm = (s) => String(s || '').replace(/[\s ]+/g, ' ').trim().toLowerCase();
+function build(keys) {
+  const alts = [...keys].sort((a, b) => b.length - a.length).map((k) => rx(k).replace(/ /g, `${SP}+`)).join('|');
+  return new RegExp(`(?<![\\w@.])@(?:(${alts || '(?!)'})(?![\\p{L}\\p{N}_])|(image|video|audio)${SP}?(\\d{1,3}|\\?)(?!\\w)|(start|end)${SP}?frame\\b)`, 'giu');
+}
+// A name that would read as a tag ("image 2", "start frame") cannot be used as a mention, nor can one with an "@".
+const RESERVED = /^(?:(?:image|video|audio)(?: ?(?:\d{1,3}|\?))?|(?:start|end) ?frame)$/;
+const usable = (name) => { const k = norm(name); return k.length >= 2 && k.length <= 80 && !RESERVED.test(k) && !k.includes('@') && /[\p{L}\p{N}]/u.test(k); };
+const NAMEABLE = new Set(['media', 'image', 'video', 'audio']);
+// The name a picture, clip or sound can be mentioned by: the one it was given, or its file's. '' when it has none.
+export function mentionName(src) {
+  if (!src || !NAMEABLE.has(src.type)) return '';
+  const name = givenName(src) || (src.type === 'media' ? fileBase(src.data.name) : '');
+  return usable(name) ? name : '';
+}
+// Every such name on the board, connected here or not, so that a name which is not connected can be pointed out.
+// Worked out once per burst of work, since a board is redrawn field by field.
+let board = null;
+function boardNames() {
+  if (board) return board;
+  const by = new Map();
+  for (const n of Object.values(state.nodes)) { const name = mentionName(n); if (!name) continue; const k = norm(name); if (!by.has(k)) by.set(k, []); by.get(k).push(n.id); }
+  board = { by, re: build(by.keys()) };
+  queueMicrotask(() => { board = null; });
+  return board;
+}
 
 // ---------- what a node has connected, in the order it is sent ----------
 const kindOfSource = (src) => (src.type === 'media' ? (src.data.kind || 'image') : src.type);
 function sourceInfo(src) {
   if (src.type === 'media') {
-    const d = src.data; const custom = d.title && d.title !== NODE_TYPES.media.title ? d.title : '';
-    return { thumb: d.kind === 'audio' ? null : d.url, name: d.name || custom || 'Media' };
+    const d = src.data;
+    return { thumb: d.kind === 'audio' ? null : d.url, name: nameOf(src) };
   }
   const res = src.data.results || [];
   const sel = res[src.data.selected]?.status === 'completed' ? res[src.data.selected] : res.find((r) => r.status === 'completed' && r.url);
@@ -25,7 +58,8 @@ export function targetsOf(node) {
   const push = (e, kind, role, fixed) => {
     const src = state.nodes[e.from]; if (!src) return;
     const n = fixed ? null : (count[kind] = (count[kind] || 0) + 1);
-    out.push({ key: `${e.from}:${e.fromPort}:${e.toPort}`, edge: e.id, src: src.id, port: e.toPort, kind, n, tag: fixed || `${kind} ${n}`, role, ...sourceInfo(src) });
+    const mention = mentionName(src);
+    out.push({ key: `${e.from}:${e.fromPort}:${e.toPort}`, edge: e.id, src: src.id, port: e.toPort, kind, n, tag: fixed || `${kind} ${n}`, role, mention, mkey: mention ? norm(mention) : '', given: !!givenName(src), ...sourceInfo(src) });
   };
   if (!node) return out;
   if (node.type === 'image') for (const e of incoming(node.id, 'refs')) push(e, 'image', 'Reference');
@@ -40,7 +74,16 @@ export function targetsOf(node) {
   } else if (node.type === 'template' && node.data.spec) {
     for (const sec of node.data.spec.sections) if (sec.type === 'images') for (const e of incoming(node.id, `i_${sec.key}`)) push(e, 'image', sec.label);
   }
+  // A name works as a mention here when only one connected thing goes by it.
+  for (const t of out) t.canName = !!t.mkey && !out.some((x) => x.mkey === t.mkey && x.src !== t.src);
   return out;
+}
+// What a mention found in a text means among what is connected: { t } one thing, { many } a name several things share.
+function pick(m, targets) {
+  if (!m.name) { const t = targets.find((x) => x.tag === m.tag); return t ? { t } : {}; }
+  const hits = targets.filter((x) => x.mkey === m.name);
+  if (!hits.length) return {};
+  return hits[0].canName ? { t: hits[0] } : { many: hits };
 }
 
 // Nodes that will use this node's text (looking through Prompt batch nodes).
@@ -66,10 +109,12 @@ export function contextFor(node, mode) {
 }
 
 export function parseMentions(text) {
-  const out = []; const re = mentionRe(); let m;
+  const out = []; const re = boardNames().re; re.lastIndex = 0; let m;
   while ((m = re.exec(String(text || '')))) {
-    out.push(m[3] ? { index: m.index, length: m[0].length, raw: m[0], tag: `${m[3].toLowerCase()} frame`, fixed: true }
-      : { index: m.index, length: m[0].length, raw: m[0], kind: m[1].toLowerCase(), n: m[2] === '?' ? null : Number(m[2]), tag: `${m[1].toLowerCase()} ${m[2]}` });
+    const at = { index: m.index, length: m[0].length, raw: m[0] };
+    out.push(m[1] ? { ...at, name: norm(m[1]), shown: m[1] }
+      : m[4] ? { ...at, tag: `${m[4].toLowerCase()} frame`, fixed: true }
+        : { ...at, kind: m[2].toLowerCase(), n: m[3] === '?' ? null : Number(m[3]), tag: `${m[2].toLowerCase()} ${m[3]}` });
   }
   return out;
 }
@@ -82,21 +127,27 @@ export function resolveMentions(node, text, { lenient = false } = {}) {
   const targets = targetsOf(node);
   const labels = {}; for (const t of targets) labels[t.edge] = labelOf(t);
   if (!found.length || (lenient && !targets.length)) return { text, used: false, labels };
-  const byTag = new Map(targets.map((t) => [t.tag, t]));
+  const hits = [];
   for (const m of found) {
-    if (byTag.has(m.tag)) continue;
+    const r = pick(m, targets);
+    if (r.t) { hits.push(r.t); continue; }
+    if (r.many) throw new Error(`More than one thing connected to "${titleOf(node)}" is called "${r.many[0].mention}", so @${m.shown} could mean either. Rename one of them, or use a number instead (@${r.many[0].tag}).`);
+    if (m.name) throw new Error(`The prompt mentions @${m.shown}, but "${m.shown}" is not connected to "${titleOf(node)}". Connect it, or remove the mention.`);
     if (m.fixed) throw new Error(`The prompt mentions @${m.tag}, but nothing is connected to ${cap(m.tag)} on "${titleOf(node)}".`);
     if (m.n === null) throw new Error(`The prompt mentions an ${m.kind === 'image' ? 'image' : `${m.kind} clip`} that is no longer connected (@${m.kind} ?). Type @ to pick it again, or remove the mention.`);
     const have = targets.filter((t) => t.kind === m.kind && t.n).length;
     const noun = m.kind === 'image' ? 'image' : `${m.kind} clip`;
     throw new Error(`The prompt mentions @${m.tag}, but ${have ? `only ${have} ${noun}${have === 1 ? ' is' : 's are'}` : `no ${noun} is`} connected to "${titleOf(node)}".`);
   }
-  const style = styleFor(node);
-  const out = style === 'keep' ? text : String(text).replace(mentionRe(), (raw, kind, n, se) => {
-    if (se) return `the ${se.toLowerCase()} frame`;
-    return style === 'at' ? `@${cap(kind.toLowerCase())} ${n}` : `${kind.toLowerCase()} ${n}`;
+  // A name is for the reader: the model is told the number, the way it is for "@image 2".
+  const style = styleFor(node); const src = String(text);
+  let out = '', at = 0;
+  found.forEach((m, i) => {
+    const t = hits[i];
+    out += src.slice(at, m.index) + (style === 'keep' ? (m.name ? `@${t.tag}` : m.raw) : !t.n ? `the ${t.tag}` : style === 'at' ? `@${cap(t.kind)} ${t.n}` : `${t.kind} ${t.n}`);
+    at = m.index + m.length;
   });
-  return { text: out, used: true, labels };
+  return { text: out + src.slice(at), used: true, labels };
 }
 
 // ---------- text fields ----------
@@ -115,10 +166,10 @@ function copyMetrics(ta, layer) {
 function markup(text, node, mode) {
   const found = parseMentions(text); if (!found.length) return null;
   const ctx = contextFor(node, mode);
-  const tags = new Map(targetsOf(ctx).map((t) => [t.tag, t]));
+  const targets = targetsOf(ctx);
   let html = '', at = 0;
   for (const m of found) {
-    const t = tags.get(m.tag);
+    const t = pick(m, targets).t;
     html += esc(text.slice(at, m.index)) + `<span class="mention ${t ? 'ok' : ctx ? 'bad' : 'idle'}"${t ? ` data-src="${t.src}"` : ''}>${esc(m.raw)}</span>`;
     at = m.index + m.length;
   }
@@ -177,10 +228,10 @@ function refreshFields(nodeId) { for (const f of liveFields()) if (!nodeId || f.
 const menu = { el: null, field: null, items: [], index: 0, trig: null };
 function trigger(ta) {
   const pos = ta.selectionStart; if (pos !== ta.selectionEnd) return null;
-  const before = ta.value.slice(Math.max(0, pos - 16), pos);
+  const before = ta.value.slice(Math.max(0, pos - 84), pos); // long enough for a name
   const at = before.lastIndexOf('@'); if (at < 0) return null;
   const q = before.slice(at + 1);
-  if (!/^[a-z0-9 ]*$/i.test(q) || /^ | {2}/.test(q)) return null;
+  if (!/^[\p{L}\p{N} _\-.'’()&,+#!]*$/u.test(q) || /^ | {2}/.test(q)) return null;
   const start = pos - before.length + at;
   if (start > 0 && /[\w@.]/.test(ta.value[start - 1])) return null; // part of a word or an address, not a mention
   return { start, end: pos, q };
@@ -193,9 +244,17 @@ function detect(f) {
   const ctx = contextFor(state.nodes[f.nodeId], f.mode);
   const targets = targetsOf(ctx);
   const q = squash(trig.q);
-  const items = !q ? targets : targets.filter((t) => squash(t.tag).startsWith(q) || (t.n && String(t.n) === q) || squash(t.name).includes(q));
+  // Each row says how it will be written. Typing a name asks for the name; typing "image" or a number asks for the
+  // number; with nothing typed yet, something that was given a name goes by it and everything else by its number.
+  const items = [];
+  for (const t of targets) {
+    const byTag = !q || squash(t.tag).startsWith(q) || (t.n && String(t.n) === q);
+    const byName = !!q && (squash(t.name).includes(q) || squash(t.mention).includes(q));
+    if (!byTag && !byName) continue;
+    items.push({ ...t, form: !t.canName ? 'tag' : q ? (byTag ? 'tag' : 'name') : (t.given ? 'name' : 'tag') });
+  }
   if (q && !items.length) return closeMenu();
-  if (/\s$/.test(trig.q) && items.some((t) => squash(t.tag) === q)) return closeMenu(); // already written out in full
+  if (/\s$/.test(trig.q) && items.some((t) => squash(t.tag) === q || (t.canName && squash(t.mention) === q))) return closeMenu(); // already written out in full
   openMenu(f, trig, items, ctx);
 }
 function caretRect(f, index) {
@@ -242,15 +301,15 @@ function openMenu(f, trig, items, ctx) {
     items.forEach((t, i) => {
       const row = document.createElement('button'); row.className = `mention-row ${i === menu.index ? 'on' : ''}`; row.type = 'button';
       const text = document.createElement('span'); text.className = 'mention-text';
-      const tag = document.createElement('span'); tag.className = 'mention-tag'; tag.textContent = `@${t.tag}`;
-      const sub = document.createElement('span'); sub.className = 'mention-sub'; sub.textContent = [t.n ? t.role : '', t.name, t.waiting ? 'not generated yet' : ''].filter(Boolean).join(' · ');
+      const tag = document.createElement('span'); tag.className = 'mention-tag'; tag.textContent = `@${written(t, t.form)}`;
+      const sub = document.createElement('span'); sub.className = 'mention-sub'; sub.textContent = (t.form === 'name' ? [t.tag, t.n ? t.role : ''] : [t.n ? t.role : '', t.name]).concat(t.waiting ? 'not generated yet' : '').filter(Boolean).join(' · ');
       text.append(tag, sub);
       row.append(thumbEl(t), text);
       row.addEventListener('pointerenter', () => { setIndex(i); });
       row.addEventListener('click', () => choose(i));
       el.appendChild(row);
     });
-    const foot = document.createElement('div'); foot.className = 'mention-foot'; foot.textContent = '↑↓ choose · ↵ insert · esc close';
+    const foot = document.createElement('div'); foot.className = 'mention-foot'; foot.textContent = footFor(items[menu.index]);
     el.appendChild(foot);
     spotlight(items[menu.index].src);
   }
@@ -260,10 +319,15 @@ function openMenu(f, trig, items, ctx) {
   el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
   el.style.top = `${top}px`;
 }
+// A mention as it is written: by number ("image 2") or by name.
+const written = (t, form) => (form === 'name' && t.canName ? t.mention : t.tag);
+const otherForm = (t) => (t.form === 'name' ? 'tag' : 'name');
+const footFor = (t) => (t.canName ? `↵ insert · ⇥ by ${t.form === 'name' ? 'number' : 'name'} · esc close` : '↑↓ choose · ↵ insert · esc close');
 function setIndex(i) {
   if (!menu.items.length) return;
   menu.index = (i + menu.items.length) % menu.items.length;
   menu.el.querySelectorAll('.mention-row').forEach((r, j) => { r.classList.toggle('on', j === menu.index); if (j === menu.index) r.scrollIntoView({ block: 'nearest' }); });
+  const foot = menu.el.querySelector('.mention-foot'); if (foot) foot.textContent = footFor(menu.items[menu.index]);
   spotlight(menu.items[menu.index].src);
 }
 function closeMenu() {
@@ -278,17 +342,17 @@ function insertAt(f, start, end, tag) {
   ta.focus(); ta.setRangeText(text, start, end, 'end');
   f.skip = true; ta.dispatchEvent(new Event('input', { bubbles: true }));
 }
-function choose(i) {
+function choose(i, other = false) {
   const t = menu.items[i], f = menu.field, trig = menu.trig; if (!t || !f) return;
   closeMenu();
-  insertAt(f, trig.start, trig.end, t.tag);
+  insertAt(f, trig.start, trig.end, written(t, other ? otherForm(t) : t.form));
 }
 function onKey(f, e) {
   if (menu.field !== f) return;
   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(); return; }
   if (!menu.items.length || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); setIndex(menu.index + (e.key === 'ArrowDown' ? 1 : -1)); }
-  else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); choose(menu.index); }
+  else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); choose(menu.index, e.key === 'Tab'); } // Tab writes it the other way
 }
 bus.on('view', closeMenu);
 window.addEventListener('resize', closeMenu);
@@ -327,8 +391,9 @@ export function renderRefStrip(node, root) {
       const chip = document.createElement('div'); chip.className = 'ref-chip'; chip.dataset.edge = t.edge; chip.dataset.port = t.port;
       const linked = String(t.edge).includes('~'); chip.classList.toggle('linked', linked); // it arrives through a Link out
       const samePort = items.filter((x) => x.port === t.port).length;
-      const hint = `Click to mention it in the prompt${samePort > 1 ? ' · drag to change its number' : ''}`;
-      chip.addEventListener('pointerenter', () => showPeek(chip, { title: `@${t.tag}`, subtitle: `${t.role} · ${t.name}${t.waiting ? ' (not generated yet)' : ''}`, kind: t.kind, url: t.thumb, text: t.thumb ? undefined : 'Nothing generated yet', hint }));
+      const byName = t.canName && t.given; // something that was given a name is mentioned by it
+      const hint = `Click to mention it in the prompt · right-click to rename${samePort > 1 ? ' · drag to change its number' : ''}`;
+      chip.addEventListener('pointerenter', () => showPeek(chip, { title: `@${byName ? t.mention : t.tag}`, subtitle: `${t.role} · ${t.name}${t.waiting ? ' (not generated yet)' : ''}`, kind: t.kind, url: t.thumb, text: t.thumb ? undefined : 'Nothing generated yet', hint }));
       chip.addEventListener('pointerleave', hidePeek);
       if (samePort > 1) chip.addEventListener('pointerdown', (e) => { if (e.button === 0 && !e.target.closest('.ref-x')) startSort(e, strip, chip, node); });
       const badge = document.createElement('span'); badge.className = 'ref-badge'; badge.textContent = badgeOf(t);
@@ -339,17 +404,58 @@ export function renderRefStrip(node, root) {
       chip.append(thumbEl(t), badge); if (!linked) chip.append(x); // a linked item is unplugged at its Link in, or by removing the Link out's strand
       chip.addEventListener('pointerenter', () => spotlight(t.src));
       chip.addEventListener('pointerleave', () => spotlight(null));
-      chip.addEventListener('click', () => {
-        if (chip.dataset.sorted) { delete chip.dataset.sorted; return; }
-        const f = fieldFor(node);
-        if (!f) { bus.emit('toast', { msg: `Type @${t.tag} in the prompt to refer to this ${t.kind}.` }); return; }
+      const mention = (form) => {
+        const f = fieldFor(node); const text = written(t, form);
+        if (!f) { bus.emit('toast', { msg: `Type @${text} in the prompt to refer to this ${t.kind}.` }); return; }
         const at = f.caret === null ? f.ta.value.length : Math.min(f.caret, f.ta.value.length);
-        insertAt(f, at, at, t.tag);
+        insertAt(f, at, at, text);
+      };
+      // ⌥-click writes it the other way: the name for something that goes by its number, and the reverse.
+      chip.addEventListener('click', (e) => {
+        if (chip.dataset.sorted) { delete chip.dataset.sorted; return; }
+        mention(byName !== (e.altKey && t.canName) ? 'name' : 'tag');
+      });
+      chip.addEventListener('contextmenu', (e) => {
+        e.preventDefault(); e.stopPropagation(); hidePeek();
+        bus.emit('ctx:show', { x: e.clientX, y: e.clientY, items: [
+          { label: `Mention as @${esc(t.tag)}`, run: () => mention('tag') },
+          ...(t.canName ? [{ label: `Mention as @${esc(clipName(t.mention))}`, run: () => mention('name') }] : []),
+          '-',
+          { label: 'Rename…', run: () => renameBox(chip, t.src) },
+          ...(linked ? [] : [{ label: 'Disconnect', danger: true, run: () => { spotlight(null); removeEdge(t.edge); } }]),
+        ] });
       });
       strip.appendChild(chip);
     }
   });
 }
+
+// ---------- give a connected picture a name without going to find its node ----------
+const clipName = (s) => (s.length > 34 ? `${s.slice(0, 32)}…` : s);
+let renaming = null;
+function renameBox(anchor, srcId) {
+  const src = state.nodes[srcId]; if (!src) return;
+  if (renaming) renaming(false);
+  const r = (anchor.isConnected ? anchor : nodeEl(srcId) || document.body).getBoundingClientRect();
+  const box = document.createElement('div'); box.className = 'mention-rename';
+  const label = document.createElement('span'); label.textContent = 'Name';
+  const input = document.createElement('input'); input.type = 'text'; input.className = 'text-input'; input.spellcheck = false; input.maxLength = 80;
+  input.value = nameOf(src); input.placeholder = src.type === 'media' ? fileBase(src.data.name) || 'Name' : 'Name';
+  box.append(label, input); document.body.appendChild(box);
+  box.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - box.offsetWidth - 8))}px`;
+  box.style.top = `${Math.min(r.bottom + 6, window.innerHeight - box.offsetHeight - 8)}px`;
+  let done = false;
+  const finish = (keep) => {
+    if (done) return; done = true; renaming = null; box.remove();
+    if (keep && state.nodes[srcId]) { bus.emit('history:user'); renameNode(srcId, input.value); }
+  };
+  renaming = finish;
+  input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); finish(false); } });
+  input.addEventListener('blur', () => finish(true));
+  box.addEventListener('pointerdown', (e) => e.stopPropagation());
+  input.focus(); input.select();
+}
+bus.on('view', () => { if (renaming) renaming(true); });
 
 // ---------- drag a chip along its strip to change which image is 1, 2, 3… ----------
 // The chip moves live among the chips of the same port; on release the strands take that order and the @ tags in
@@ -379,14 +485,17 @@ function startSort(e, strip, chip, node) {
 
 // ---------- keeping tags pointing at the same image when connections change ----------
 const snapshots = new Map(); // nodeId → [{ key, tag }]
-const snap = (node) => targetsOf(node).map((t) => ({ key: t.key, tag: t.tag, fixed: !t.n }));
+const snap = (node) => targetsOf(node).map((t) => ({ key: t.key, tag: t.tag, fixed: !t.n, kind: t.kind, src: t.src, name: t.mention, mkey: t.mkey }));
 export function snapshotAll() {
   snapshots.clear();
   for (const n of Object.values(state.nodes)) if (isGen(n) || isLLM(n)) snapshots.set(n.id, snap(n));
 }
-function retag(text, map) {
+// `map`: tag before → tag now (null: gone). `renamed`: name before → what to write now.
+function retag(text, map, renamed) {
   if (!text || !text.includes('@')) return text;
-  return text.replace(mentionRe(), (raw, kind, n, se) => {
+  const re = renamed.size ? build(new Set([...boardNames().by.keys(), ...renamed.keys()])) : boardNames().re; re.lastIndex = 0;
+  return text.replace(re, (raw, name, kind, n, se) => {
+    if (name) return renamed.get(norm(name)) ?? raw;
     if (se) return raw;
     const from = `${kind.toLowerCase()} ${n}`;
     if (!(from in map)) return raw;
@@ -402,16 +511,22 @@ function reconcile(id) {
   const before = snapshots.get(id) || [];
   if (!node) { snapshots.delete(id); return; }
   const now = snap(node); snapshots.set(id, now);
-  const map = {}; let moved = false;
+  const map = {}; const renamed = new Map(); let moved = false, gone = false;
   for (const o of before) {
-    if (o.fixed) continue;
     const n = now.find((x) => x.key === o.key);
-    map[o.tag] = n ? n.tag : null;
-    if (!n || n.tag !== o.tag) moved = true;
+    if (!o.fixed) { map[o.tag] = n ? n.tag : null; if (!n || n.tag !== o.tag) moved = true; }
+    // Mentions by name: a new name is written in; a name that is no longer one falls back to the number. Something
+    // that was only unplugged keeps its mention (it shows red until it is plugged back in), but once its node is
+    // deleted there is nothing left to name.
+    if (!o.mkey || (n && n.mkey === o.mkey) || now.some((x) => x.mkey === o.mkey)) continue;
+    if (n) renamed.set(o.mkey, `@${n.mkey ? n.name : n.tag}`);
+    else if (!state.nodes[o.src]) { renamed.set(o.mkey, `@${o.kind} ?`); gone = true; }
+    else continue;
+    moved = true;
   }
   if (!moved) return;
   let changed = 0;
-  const apply = (n, field, text) => { const next = retag(text, map); if (next !== text) { setText(n, field, next); changed++; return true; } return false; };
+  const apply = (n, field, text) => { const next = retag(text, map, renamed); if (next !== text) { setText(n, field, next); changed++; return true; } return false; };
   if (isGen(node)) apply(node, 'prompt', node.data.prompt);
   else if (node.type === 'llm') { apply(node, 'instructions', node.data.instructions); apply(node, 'system', node.data.system); }
   else if (node.type === 'template') for (const [k, v] of Object.entries(node.data.values || {})) apply(node, `values.${k}`, v);
@@ -430,23 +545,28 @@ function reconcile(id) {
   up(id);
   if (changed) {
     save();
-    const lost = Object.values(map).some((v) => v === null);
-    bus.emit('toast', { msg: lost ? 'A mentioned image was disconnected. Its tag now reads "@image ?" in your prompt; the other tags still point at the same images.' : 'Image order changed, so the @ tags in your prompt were updated to keep pointing at the same images.' });
+    const lost = gone || Object.values(map).some((v) => v === null);
+    const sameOrder = Object.entries(map).every(([from, to]) => from === to);
+    bus.emit('toast', { msg: lost ? 'A mentioned image was disconnected. Its tag now reads "@image ?" in your prompt; the other tags still point at the same images.'
+      : renamed.size && sameOrder ? 'The @ mentions in your prompt now use the new name.'
+        : 'Image order changed, so the @ tags in your prompt were updated to keep pointing at the same images.' });
   }
 }
 const pending = new Set(); let timer = null;
+function flush(ids) {
+  for (const nid of ids) reconcile(nid);
+  for (const nid of ids) { const n = state.nodes[nid]; if (n) renderRefStrip(n); }
+  refreshFields(); renderEdges();
+  // Linked prompt previews show mention state too.
+  for (const nid of ids) if (state.nodes[nid]) bus.emit('mentions:change', nid);
+}
 function schedule(id) {
   pending.add(id);
   if (timer) return;
-  timer = setTimeout(() => {
-    timer = null; const ids = [...pending]; pending.clear();
-    for (const nid of ids) reconcile(nid);
-    for (const nid of ids) { const n = state.nodes[nid]; if (n) renderRefStrip(n); }
-    refreshFields(); renderEdges();
-    // Linked prompt previews show mention state too.
-    for (const nid of ids) if (state.nodes[nid]) bus.emit('mentions:change', nid);
-  }, 0);
+  timer = setTimeout(() => { timer = null; const ids = [...pending]; pending.clear(); flush(ids); }, 0);
 }
+// The nodes a picture, clip or sound is plugged into.
+const usersOf = (id) => [...new Set(outgoing(id).filter((e) => e.toPort !== 'in' && !isTextPort(e.toPort)).map((e) => e.to))].filter((nid) => state.nodes[nid]);
 const isTextPort = (p) => p === 'prompt' || String(p).startsWith('s_');
 bus.on('edge:add', (e) => { if (isTextPort(e.toPort)) { setTimeout(() => refreshFields(e.from), 0); return; } if (e.toPort !== 'in') schedule(e.to); });
 // What a Link out stands for changed (links.js): the strand is the same, what arrives along it is not.
@@ -455,12 +575,22 @@ bus.on('edge:remove', (e) => { if (isTextPort(e.toPort)) { setTimeout(() => refr
 bus.on('node:add', (n) => { if (isGen(n) || isLLM(n)) snapshots.set(n.id, snap(n)); });
 bus.on('node:remove', (n) => { snapshots.delete(n.id); if (lit === n.id) lit = null; });
 // A source's picture changed (new result, another result selected): refresh the strips that show it.
-bus.on('results', (id) => { for (const e of outgoing(id)) { const n = state.nodes[e.to]; if (n && e.toPort !== 'in' && !isTextPort(e.toPort)) renderRefStrip(n); } });
+// A Media node that got another file goes by that file's name, so mentions by name are looked at again as well.
+bus.on('results', (id) => {
+  if (state.nodes[id]?.type === 'media') { board = null; flush(usersOf(id)); return; }
+  for (const nid of usersOf(id)) renderRefStrip(state.nodes[nid]);
+});
 bus.on('llm:output', (id) => setTimeout(() => refreshFields(id), 0));
 
 bus.on('edges:reorder', ({ id }) => schedule(id));
-// A node was given a new name: the chips and reference strips that show it are redrawn.
+// A node was given a new name: mentions that used the old one are rewritten at once (so the rename and what it
+// changed are one step to undo), and the chips and strips that show the name are redrawn. Undo and redo announce a
+// rename without saying whose: the texts are already as they were, so only the picture of who is called what is
+// taken again.
 bus.on('node:renamed', ({ id }) => {
-  for (const e of outgoing(id)) { const n = state.nodes[e.to]; if (n && e.toPort !== 'in' && !isTextPort(e.toPort)) renderRefStrip(n); }
+  board = null;
+  if (id) { flush(usersOf(id)); return; }
+  snapshotAll();
+  for (const n of Object.values(state.nodes)) if (isGen(n) || isLLM(n)) renderRefStrip(n);
   refreshFields();
 });

@@ -1,9 +1,9 @@
 // Node rendering: builds and refreshes the DOM for each node type.
-import { state, bus, getPorts, incoming, save, isGen, isLLM, isRunnable, pruneEdges, NODE_TYPES, kindOf, RESIZABLE } from './state.js';
+import { state, bus, getPorts, incoming, save, isGen, isLLM, isRunnable, pruneEdges, NODE_TYPES, kindOf, RESIZABLE, nameOf, renameNode } from './state.js';
 import { nodeEl, renderEdges, resizeObserver, clampWidth } from './canvas.js';
 import {
   modelsFor, defaultModelFor, modelName, PROVIDER_LABEL, loadSchema, cachedSchema, portsFromSchema, HIDDEN_PARAMS, MAIN_PARAMS,
-  labelFor, valueLabel, soundParam, durationRange, schemaParam, isMediaParam, AUTO, isAspectParam,
+  labelFor, valueLabel, soundParam, soundOn, durationRange, schemaParam, isMediaParam, AUTO, isAspectParam,
 } from './models.js';
 import { splitPrompts, SPLIT_MODES } from './split.js';
 import { restoreRun, deleteRun, deleteResult, promptCount, isStopping, canStop } from './run.js';
@@ -18,6 +18,7 @@ import { buildNote, buildTitle } from './annotate.js';
 import { buildLinkIn, buildLinkOut } from './links.js';
 import { buildCombine, recomputeCombine } from './combine.js';
 import { api } from './api.js';
+import { refreshCost } from './cost.js';
 
 const container = document.getElementById('nodes');
 
@@ -70,6 +71,10 @@ const h = (tag, attrs = {}, ...children) => {
   return el;
 };
 
+// Picture nodes have no panel: the picture is the node, with its name as a small label above it. Their ports sit on
+// the picture's edges, and what the panel used to say (size, file, model) is in the full-screen view.
+const BARE = new Set(['media', 'preview']);
+
 // ---------- mount / unmount ----------
 export function mountAll() {
   container.innerHTML = '';
@@ -80,7 +85,7 @@ export function mountAll() {
 }
 
 export function mountNode(node) {
-  const el = h('div', { class: `node node-${node.type}`, 'data-id': node.id });
+  const el = h('div', { class: `node node-${node.type}${BARE.has(node.type) ? ' node-bare' : ''}`, 'data-id': node.id });
   el.style.left = node.x + 'px'; el.style.top = node.y + 'px';
   el.style.width = (node.w || NODE_TYPES[node.type].width) + 'px';
   el.classList.toggle('sized', !!node.w);
@@ -114,11 +119,11 @@ function buildNode(node, el) {
   if (node.type === 'sticky') return buildNote(node, el);
   if (node.type === 'heading') return buildTitle(node, el);
   el.innerHTML = '';
-  const title = node.data.title || NODE_TYPES[node.type].title;
+  const title = nameOf(node);
   const head = h('div', { class: 'node-head' },
     h('span', { class: 'node-kind', html: ICONS[node.type] }),
     // The name: double-click it (or More > Rename) to type a new one. Return keeps it, Esc puts the old one back,
-    // and an empty name goes back to the node's kind ("Image", "LLM").
+    // and an empty name goes back to the node's kind ("Image", "LLM"), or to the file's name on a Media node.
     h('span', { class: 'node-title', spellcheck: 'false', title: 'Double-click to rename',
       ondblclick: (e) => {
         const t = e.currentTarget; if (t.isContentEditable) return;
@@ -129,8 +134,7 @@ function buildNode(node, el) {
       onblur: (e) => {
         const t = e.currentTarget; if (!t.hasAttribute('contenteditable')) return;
         t.removeAttribute('contenteditable'); t.scrollLeft = 0;
-        const name = t.textContent.replace(/\s+/g, ' ').trim() || NODE_TYPES[node.type].title;
-        t.textContent = name; if (name !== node.data.title) { node.data.title = name; save(); bus.emit('node:renamed', { id: node.id }); }
+        renameNode(node.id, t.textContent); t.textContent = nameOf(node);
       },
       onkeydown: (e) => {
         const t = e.currentTarget; if (!t.isContentEditable) return;
@@ -143,17 +147,20 @@ function buildNode(node, el) {
         document.execCommand('insertText', false, (e.clipboardData?.getData('text/plain') || '').replace(/\s+/g, ' ').slice(0, 120));
       } }, title),
     h('span', { class: 'node-status' }),
+    isRunnable(node) ? h('span', { class: 'node-cost', hidden: true }) : null, // what the next run is expected to cost (cost.js)
+    BARE.has(node.type) ? h('span', { class: 'node-tally' }) : null,
     h('button', { class: 'node-menu', html: ICONS.more, title: 'More', onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); bus.emit('ctx:node', { id: node.id, x: r.left, y: r.bottom + 4 }); } }),
   );
   const ports = getPorts(node);
   // A batch's header carries only its "All prompts" port; the per-prompt ports sit on their rows.
   // A Link out's ports are rows in its body too, one per kind of thing the link carries.
-  if (node.type !== 'linkout') for (const p of ports.outputs.filter((x) => node.type !== 'batch' || x.all)) head.appendChild(portEl(p, 'out', 'hport'));
-  for (const p of ports.inputs.filter((x) => node.type === 'preview')) head.appendChild(portEl(p, 'in', 'hport left'));
+  const bare = BARE.has(node.type);
+  if (node.type !== 'linkout' && !bare) for (const p of ports.outputs.filter((x) => node.type !== 'batch' || x.all)) head.appendChild(portEl(p, 'out', 'hport'));
   el.appendChild(head);
 
   const body = h('div', { class: 'node-body' });
   el.appendChild(body);
+  if (bare) { for (const p of ports.inputs) body.appendChild(portEl(p, 'in', 'bport')); for (const p of ports.outputs) body.appendChild(portEl(p, 'out', 'bport')); }
 
   switch (node.type) {
     case 'prompt': buildPrompt(node, body); break;
@@ -210,12 +217,12 @@ function buildGen(node, body) {
   loadControls(node, controls, portsBox);
 }
 
-function loadControls(node, controls, portsBox) {
+export function loadControls(node, controls, portsBox) {
   if (!modelsFor(kindOf(node)).groups.length || !node.data.model) {
     controls.innerHTML = '';
     const loading = state.conn && state.conn.connected && !isLLM(node);
     const sel = h('select', { disabled: true });
-    sel.appendChild(h('option', {}, loading ? 'Loading models…' : node.type === 'llm' ? 'No text models yet' : 'No models yet'));
+    sel.appendChild(h('option', {}, loading ? 'Loading models…' : isLLM(node) ? 'No text models yet' : 'No models yet'));
     controls.appendChild(h('div', { class: 'row' }, h('label', {}, 'Model'), h('div', { class: 'select-wrap' }, sel)));
     if (!loading) {
       const what = isLLM(node) ? 'Add an Anthropic, Google or OpenAI key to choose a model.' : 'Add an API key to choose a model.';
@@ -233,7 +240,7 @@ function loadControls(node, controls, portsBox) {
   });
 }
 
-function renderPorts(node, portsBox) {
+export function renderPorts(node, portsBox) {
   portsBox.innerHTML = '';
   for (const p of getPorts(node).inputs) {
     const dot = portEl(p, 'in');
@@ -260,21 +267,18 @@ function applySchema(node, schema, controls, portsBox) {
   updateCostLabel(node);
 }
 
-// Credits per run, when the catalogue states them.
+// How many results the button will make when a list of prompts is connected, and what the run is expected to cost
+// (the figure at the top right of the node, cost.js).
 export function updateCostLabel(node) {
+  refreshCost(node);
   const el = nodeEl(node.id)?.querySelector('.gen-btn .cost'); if (!el) return;
-  const c = node.data.schema && Number(node.data.schema.credits);
   const per = node.type === 'image' ? (node.data.batch || 1) : 1;
   const prompts = promptCount(node);
-  const n = per * prompts;
-  const bits = [];
-  if (prompts > 1) bits.push(`×${n}`);
-  if (c > 0) bits.push(`${Math.round(c * n * 100) / 100} cr`);
-  el.textContent = bits.length ? `· ${bits.join(' · ')}` : '';
+  el.textContent = prompts > 1 ? `· ×${per * prompts}` : '';
 }
 
 // If the node's model isn't in the connected catalogue (e.g. a CLI model while only the API key is set), pick the first available one.
-function ensureModel(node) {
+export function ensureModel(node) {
   const { all } = modelsFor(kindOf(node));
   if (!all.length) return false;
   if (all.some((m) => m.job_type === node.data.model)) return false;
@@ -326,6 +330,9 @@ function enumControl(node, schema, p) {
   let cur = getParam(node, schema, p.name);
   if (aspect && node.data.params[p.name] === undefined) cur = AUTO; // new nodes start on Auto
   sel.value = cur === null || cur === undefined ? String(p.enum[0]) : String(cur);
+  // A choice saved before the model's list changed ("4K" where it is now "4k"): the same one in the new spelling, or the
+  // model's default. Shown only; what is sent is put right when the node runs.
+  if (sel.selectedIndex < 0) { const same = p.enum.find((v) => String(v).toLowerCase() === String(cur).toLowerCase()); sel.value = String(same !== undefined ? same : p.default !== null && p.default !== undefined ? p.default : p.enum[0]); if (sel.selectedIndex < 0) sel.selectedIndex = 0; }
   if (aspect && node.data.params[p.name] === undefined) node.data.params[p.name] = AUTO;
   sel.addEventListener('change', () => setParam(node, p.name, p.type.startsWith('integer') || p.type.startsWith('number') ? Number(sel.value) : sel.value));
   return h('div', { class: 'select-wrap' }, sel);
@@ -406,7 +413,7 @@ function buildControls(node, schema, controls, portsBox) {
       used.add(sp.key);
       const sw = h('button', { class: 'switch', role: 'switch', title: 'Generate sound' });
       const cur = getParam(node, schema, sp.key);
-      sw.classList.toggle('on', cur === sp.on || cur === true || cur === 'on');
+      sw.classList.toggle('on', soundOn(cur));
       sw.addEventListener('click', () => { const on = !sw.classList.contains('on'); sw.classList.toggle('on', on); setParam(node, sp.key, on ? sp.on : sp.off); });
       controls.appendChild(h('div', { class: 'row', 'data-param': 'sound' }, h('label', {}, 'Sound'), sw));
     }
@@ -436,8 +443,8 @@ function buildControls(node, schema, controls, portsBox) {
 export function connectedItems(node, port) {
   return incoming(node.id, port).map((e) => {
     const s = state.nodes[e.from]; if (!s) return null;
-    const name = s.data.title || NODE_TYPES[s.type]?.title || s.type;
-    if (s.type === 'media') return { kind: s.data.kind || 'image', url: s.data.kind === 'audio' ? null : s.data.url, name: s.data.name || name };
+    const name = nameOf(s);
+    if (s.type === 'media') return { kind: s.data.kind || 'image', url: s.data.kind === 'audio' ? null : s.data.url, name };
     if (s.type === 'image' || s.type === 'video' || s.type === 'upres') { const res = s.data.results || []; const sel = res[s.data.selected]?.status === 'completed' ? res[s.data.selected] : res.find((r) => r.status === 'completed' && r.url); return { kind: sel?.kind || s.type, url: sel ? (sel.thumb || sel.url) : null, name, text: sel ? '' : 'Nothing generated yet' }; }
     if (s.type === 'audio') return { kind: 'audio', url: null, name };
     if (s.type === 'batch') { const t = batchPortText(s, e.fromPort); return { name: `${name} · ${e.fromPort === 'all' ? `${(s.data.items || []).length} prompts` : `Prompt ${Number(e.fromPort.replace('out', '')) + 1}`}`, text: t }; }
@@ -445,7 +452,7 @@ export function connectedItems(node, port) {
   }).filter(Boolean);
 }
 // Text a prompt link carries right now (what the node will send, before @mentions are phrased).
-export const linkedTextOf = (e) => { const n = state.nodes[e.from]; if (!n) return ''; if (n.type === 'llm') return n.data.output || ''; if (n.type === 'batch') return batchPortText(n, e.fromPort); return n.data.text || ''; };
+export const linkedTextOf = (e) => { const n = state.nodes[e.from]; if (!n) return ''; if (isLLM(n)) return n.data.output || ''; if (n.type === 'batch') return batchPortText(n, e.fromPort); return n.data.text || ''; };
 export function renderPromptSlot(node, slot) {
   slot = slot || nodeEl(node.id)?.querySelector('.prompt-slot'); if (!slot) return;
   const links = incoming(node.id, 'prompt');
@@ -459,7 +466,7 @@ export function renderPromptSlot(node, slot) {
     const lists = links.filter((e) => state.nodes[e.from]?.type === 'batch' && e.fromPort === 'all');
     const rest = links.filter((e) => !lists.includes(e));
     const text = rest.map(linkedTextOf).map((t) => t.trim()).filter(Boolean).join('\n\n');
-    const fromLLM = rest.some((e) => ['llm', 'batch'].includes(state.nodes[e.from]?.type));
+    const fromLLM = rest.some((e) => ['llm', 'batch', 'template'].includes(state.nodes[e.from]?.type));
     if (rest.length || !lists.length) {
       const linked = h('div', { class: `linked-prompt ${text ? '' : 'empty'}` }, text || (fromLLM ? 'Waiting for the LLM output' : 'Linked prompt is empty'));
       if (text) highlightInto(linked, text, node);
@@ -616,12 +623,13 @@ export function updateStatus(node) {
   if (btn) {
     // While it runs, the button is the way to stop it. Once the provider says it is too late, it only shows progress.
     const running = s === 'running', stoppingNow = running && isStopping(node.id), stoppable = running && !stoppingNow && canStop(node.id);
-    const busy = node.type === 'template' ? 'Compiling…' : isLLM(node) ? 'Thinking…' : 'Generating…';
+    const compiles = node.type === 'template';
+    const busy = compiles ? 'Compiling…' : isLLM(node) ? 'Thinking…' : 'Generating…';
     btn.classList.toggle('running', running);
     btn.classList.toggle('stop', stoppable);
     btn.disabled = running && !stoppable;
     btn.title = stoppable ? 'Stop this run. If the provider has not started yet, nothing is spent.' : '';
-    btn.querySelector('.gen-label').textContent = stoppingNow ? 'Stopping…' : stoppable ? (isLLM(node) ? 'Stop' : 'Stop generating') : running ? busy : node.type === 'template' ? 'Compile' : isLLM(node) ? 'Run' : 'Generate';
+    btn.querySelector('.gen-label').textContent = stoppingNow ? 'Stopping…' : stoppable ? (isLLM(node) ? 'Stop' : 'Stop generating') : running ? busy : compiles ? 'Compile' : isLLM(node) ? 'Run' : 'Generate';
     const icon = btn.querySelector('.gen-icon');
     icon.innerHTML = stoppable ? ICONS.stop : running ? '<span class="spinner"></span>' : ICONS.play;
   }
@@ -795,25 +803,20 @@ function refreshTemplateSlots(node) {
 
 // ---------- media ----------
 function buildMedia(node, body) {
-  const frame = h('div', { class: 'media-frame', title: 'Click to enlarge' });
-  const meta = h('div', { class: 'media-meta' });
-  // A line saying why this reference is here. Hidden until the node is selected or it has something in it.
-  const cap = h('input', { class: 'media-caption', type: 'text', placeholder: 'Add a caption…', spellcheck: 'false', maxlength: '200' });
-  cap.value = node.data.caption || '';
-  cap.addEventListener('input', () => { node.data.caption = cap.value; save(); });
-  cap.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); cap.blur(); } e.stopPropagation(); });
-  body.append(frame, meta, cap);
-  renderMedia(node, frame, meta);
+  const frame = h('div', { class: 'media-frame', title: 'Click to enlarge · drag to move' });
+  body.appendChild(frame);
+  renderMedia(node, frame);
 }
 // Rebuild a Media node's picture after its file changed (an upload finished, or a missing file was chosen again).
 export function refreshMedia(id) {
   const node = state.nodes[id]; const el = nodeEl(id); if (!node || node.type !== 'media' || !el) return;
-  const old = el.querySelector('.media-frame'), meta = el.querySelector('.media-meta'); if (!old || !meta) return;
-  const frame = h('div', { class: 'media-frame', title: 'Click to enlarge' }); old.replaceWith(frame); // a fresh frame, so listeners never stack
-  meta.textContent = ''; renderMedia(node, frame, meta); renderEdges();
+  const old = el.querySelector('.media-frame'); if (!old) return;
+  const frame = h('div', { class: 'media-frame', title: 'Click to enlarge · drag to move' }); old.replaceWith(frame); // a fresh frame, so listeners never stack
+  renderMedia(node, frame); renderEdges();
+  showName(id); // a Media node with no name of its own goes by its file's
 }
 // No file behind the node: say why, and let the same kind of file be chosen so the node's connections carry on.
-function renderMissing(node, frame, meta) {
+function renderMissing(node, frame) {
   const d = node.data; const kind = d.kind === 'video' ? 'video' : d.kind === 'audio' ? 'audio' : 'image';
   frame.classList.add('missing'); frame.removeAttribute('title');
   const pick = h('input', { type: 'file', accept: `${kind}/*`, hidden: true });
@@ -833,34 +836,34 @@ function renderMissing(node, frame, meta) {
     h('b', {}, d.name || 'No file'),
     h('span', {}, d.lost ? 'This file did not finish uploading.' : 'This node has no file.'),
     btn, pick));
-  meta.textContent = '';
 }
-function renderMedia(node, frame, meta) {
+function renderMedia(node, frame) {
   frame.innerHTML = '';
   const d = node.data;
-  if (!d.url) return renderMissing(node, frame, meta);
+  if (!d.url) return renderMissing(node, frame);
   if (d.kind === 'video') {
     // The clip's size and length come from its still frame, and again from the file itself when it is played.
-    const v = clip(d.url, {}, (info) => { if (!info.w) return; const fresh = d.w !== info.w || d.h !== info.h; d.w = info.w; d.h = info.h; meta.textContent = ''; meta.append(h('span', {}, `${d.w}×${d.h}`), h('span', {}, fmtDur(info.dur))); if (fresh) save(); renderEdges(); });
+    const badge = h('span', { class: 'badge' }, 'Video');
+    const v = clip(d.url, {}, (info) => { if (!info.w) return; const fresh = d.w !== info.w || d.h !== info.h; d.w = info.w; d.h = info.h; badge.textContent = fmtDur(info.dur) ? `Video · ${fmtDur(info.dur)}` : 'Video'; if (fresh) save(); renderEdges(); });
     hoverPlay(frame, v);
-    frame.append(v, h('span', { class: 'badge' }, 'Video'));
+    frame.append(v, badge);
   } else if (d.kind === 'audio') {
     const a = h('audio', { src: d.url, controls: true, preload: 'metadata' });
-    a.addEventListener('loadedmetadata', () => { meta.textContent = ''; meta.append(h('span', {}, fmtDur(a.duration)), h('span', {}, d.name || '')); renderEdges(); });
-    frame.style.cursor = 'default';
+    a.addEventListener('loadedmetadata', () => renderEdges());
+    frame.style.cursor = 'grab'; frame.removeAttribute('title');
     frame.append(h('div', { class: 'audio-wrap' }, h('span', { class: 'audio-icon', html: ICONS.audio }), a));
   } else {
     const img = picture(d.url);
-    // The size shown is the original's, whether the board is showing it or its small copy.
-    onSize(img, (size) => { const fresh = d.w !== size.w || d.h !== size.h; d.w = size.w; d.h = size.h; meta.textContent = ''; meta.append(h('span', {}, `${d.w}×${d.h}`), h('span', {}, d.jobId ? modelName(d.model || '') : (d.name || ''))); if (fresh) save(); });
+    // The size kept is the original's, whether the board is showing it or its small copy.
+    onSize(img, (size) => { const fresh = d.w !== size.w || d.h !== size.h; d.w = size.w; d.h = size.h; if (fresh) save(); });
     img.addEventListener('load', () => renderEdges());
     frame.appendChild(img);
   }
-  if (d.kind !== 'audio') frame.addEventListener('click', () => bus.emit('lightbox', { items: [{ url: d.url, kind: d.kind, jobId: d.jobId, name: d.name, model: d.model }], index: 0, source: node.id }));
+  // 'pick' is a press let go of without moving (canvas.js): the picture is also what the node is dragged by.
+  if (d.kind !== 'audio') frame.addEventListener('pick', () => bus.emit('lightbox', { items: [{ url: d.url, kind: d.kind, jobId: d.jobId, name: d.name, model: d.model }], index: 0, source: node.id }));
   if (d.url && !d.pending) frame.appendChild(h('button', { class: 'media-rv', title: 'Show in folder', html: ICONS.folder, onclick: (e) => { e.stopPropagation(); bus.emit('reveal', { url: d.url, kind: d.kind }); } }));
   if (d.url && !d.pending && d.kind !== 'video' && d.kind !== 'audio') frame.appendChild(h('button', { class: 'media-rv media-crop', title: d.original ? 'Crop this image again (the original is kept: see the node\'s menu)' : 'Crop this image', html: ICONS.crop, onclick: (e) => { e.stopPropagation(); bus.emit('crop', { url: d.url, name: d.name || d.title || 'image', sourceId: node.id }); } }));
   if (d.url && !d.pending && d.kind !== 'video' && d.kind !== 'audio') frame.appendChild(h('button', { class: 'media-rv media-mk', title: 'Draw on this image', html: ICONS.pen, onclick: (e) => { e.stopPropagation(); bus.emit('markup', { url: d.url, name: d.name || d.title || 'image', sourceId: node.id }); } }));
-  meta.append(h('span', {}, d.w ? `${d.w}×${d.h}` : ''), h('span', {}, d.name || ''));
 }
 const fmtDur = (s) => (isFinite(s) ? `${Math.round(s * 10) / 10}s` : '');
 
@@ -870,9 +873,14 @@ function buildPreview(node, body) {
   body.appendChild(grid);
   renderPreview(node, grid);
 }
+// The few words beside a picture node's name: how many results it holds, or which one is showing.
+function setNote(grid, text = '', tip = '') {
+  const el = grid.closest('.node')?.querySelector('.node-head .node-tally');
+  if (el) { el.textContent = text; el.title = tip; }
+}
 export function renderPreview(node, grid) {
   grid = grid || nodeEl(node.id)?.querySelector('.preview-grid'); if (!grid) return;
-  grid.innerHTML = '';
+  grid.innerHTML = ''; setNote(grid);
   const link = incoming(node.id, 'in')[0];
   const src = link && state.nodes[link.from];
   if (!src) { grid.className = 'preview-grid'; grid.appendChild(h('div', { class: 'preview-empty' }, 'Connect an Image, Video or Media node to preview it here.')); return; }
@@ -918,11 +926,10 @@ export function renderPreview(node, grid) {
   if (focused) {
     grid.className = 'preview-grid focus';
     const big = tile(focused, 'big');
-    if (focused.kind !== 'audio') big.addEventListener('click', () => open(focused));
+    if (focused.kind !== 'audio') big.addEventListener('pick', () => open(focused));
     big.appendChild(actions(focused, true));
     grid.appendChild(big);
-    const i = items.indexOf(focused);
-    grid.appendChild(h('div', { class: 'preview-caption', title: focused.prompt || '' }, `${i + 1} of ${items.length}${focused.prompt ? ` · ${focused.prompt.replace(/\s+/g, ' ')}` : ''}`));
+    setNote(grid, `${items.indexOf(focused) + 1} of ${items.length}`, focused.prompt || '');
     const strip = h('div', { class: 'preview-strip' });
     items.forEach((r, j) => {
       if (r.status !== 'completed' || !r.url) { strip.appendChild(placeholder(r)); return; }
@@ -938,11 +945,12 @@ export function renderPreview(node, grid) {
   }
 
   grid.className = `preview-grid ${many ? 'many' : `n${items.length}`}`;
+  if (items.length > 1) setNote(grid, `${items.length} results`);
   items.forEach((r, i) => {
     if (r.status !== 'completed' || !r.url) { grid.appendChild(placeholder(r)); return; }
     const item = tile(r);
     if (many) item.title = r.prompt ? `${i + 1}. ${r.prompt}` : 'Click to look closer';
-    if (r.kind !== 'audio') item.addEventListener('click', () => (many ? focus(r) : open(r)));
+    if (r.kind !== 'audio') item.addEventListener('pick', () => (many ? focus(r) : open(r)));
     if (r.kind !== 'audio') item.appendChild(actions(r, false));
     if (many) item.appendChild(number(r, i));
     grid.appendChild(item);
@@ -950,6 +958,12 @@ export function renderPreview(node, grid) {
 }
 
 // ---------- refresh hooks ----------
+// The name at the top of a node, after it changed somewhere else (a rename from a reference chip, a new file).
+function showName(id) {
+  const node = state.nodes[id]; const t = node && nodeEl(id)?.querySelector('.node-head .node-title');
+  if (t && !t.isContentEditable && t.textContent !== nameOf(node)) t.textContent = nameOf(node);
+}
+bus.on('node:renamed', ({ id }) => { if (id) showName(id); });
 export function refreshNode(id) {
   const node = state.nodes[id]; if (!node) return;
   if (isGen(node)) { renderResults(node); updateStatus(node); renderHistory(node); }

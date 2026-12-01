@@ -159,8 +159,11 @@ const M = {
   'bytedance/seedance-2-5': { name: 'Seedance 2.5', type: 'video', in: { image: ['reference_image_urls', 9], video: ['reference_video_urls', 3], audio: ['reference_audio_urls', 3] }, fixed: { return_last_frame: false, web_search: false }, extra: () => [P('aspect_ratio', 'string', '16:9', [...AR_VID, 'adaptive']), P('resolution', 'string', '720p', ['480p', '720p', '1080p']), P('duration', 'integer', 5, null, { min: 4, max: 30 }), P('generate_audio', 'boolean', false)] },
   'bytedance/seedance-2-fast': { name: 'Seedance 2.0 Fast', type: 'video', in: { image: ['reference_image_urls', 9], video: ['reference_video_urls', 3], audio: ['reference_audio_urls', 3] }, fixed: { return_last_frame: false, web_search: false }, extra: () => [P('aspect_ratio', 'string', '16:9', [...AR_VID, 'adaptive']), P('resolution', 'string', '720p', ['480p', '720p']), P('duration', 'integer', 5, null, { min: 4, max: 15 }), P('generate_audio', 'boolean', false)] },
   'kling-3.0/video': { name: 'Kling 3.0', type: 'video', in: { frames: ['image_urls', 2] }, fixed: { multi_shots: false }, asString: ['duration'], extra: () => [P('aspect_ratio', 'string', '16:9', ['16:9', '9:16', '1:1']), P('mode', 'string', 'std', ['std', 'pro', '4K']), P('duration', 'integer', 5, null, { min: 3, max: 15 }), P('sound', 'boolean', false)] },
-  'kling-3.0-omni/text-to-video': { name: 'Kling 3.0 Omni · Text to video', type: 'video', in: {}, fixed: { customize_multi_shots: false }, extra: () => [P('aspect_ratio', 'string', '16:9', ['16:9', '9:16', '1:1']), P('resolution', 'string', '720p', ['720p', '1080p', '4K']), P('duration', 'integer', 5, null, { min: 3, max: 15 }), P('audio', 'boolean', false)] },
-  'kling-3.0-omni/image-to-video': { name: 'Kling 3.0 Omni · Image to video', type: 'video', in: { frames: ['image_urls', 2] }, fixed: { customize_multi_shots: false }, extra: () => [P('aspect_ratio', 'string', 'auto', ['auto', '16:9', '9:16', '1:1']), P('resolution', 'string', '720p', ['720p', '1080p', '4K']), P('duration', 'integer', 5, null, { min: 3, max: 15 }), P('audio', 'boolean', false)] },
+  // Kling as Kie documents it (docs.kie.ai/market/kling, read 2026-11-17). Omni spells its largest size "4k", lower case.
+  // Omni image to video takes no shape of its own outside multi-shot: aspect_ratio has to be "auto" and the clip follows
+  // the first frame, so it is sent fixed and the node has no Aspect control. It also needs a first frame.
+  'kling-3.0-omni/text-to-video': { name: 'Kling 3.0 Omni · Text to video', type: 'video', in: {}, fixed: { customize_multi_shots: false }, extra: () => [P('aspect_ratio', 'string', '16:9', ['16:9', '9:16', '1:1']), P('resolution', 'string', '720p', ['720p', '1080p', '4k'], { labels: { '4k': '4K' } }), P('duration', 'integer', 5, null, { min: 3, max: 15 }), P('audio', 'boolean', false)] },
+  'kling-3.0-omni/image-to-video': { name: 'Kling 3.0 Omni · Image to video', type: 'video', in: { frames: ['image_urls', 2] }, requires: ['frames'], fixed: { customize_multi_shots: false, aspect_ratio: 'auto' }, extra: () => [P('resolution', 'string', '720p', ['720p', '1080p', '4k'], { labels: { '4k': '4K' } }), P('duration', 'integer', 5, null, { min: 3, max: 15 }), P('audio', 'boolean', false)] },
   'grok-imagine/text-to-video': { name: 'Grok Imagine · Text to video', type: 'video', in: {}, extra: () => [P('aspect_ratio', 'string', '16:9', ['16:9', '9:16', '1:1', '3:2', '2:3']), P('resolution', 'string', '480p', ['480p', '720p']), P('duration', 'string', '6', ['6', '10']), P('mode', 'string', 'normal', ['normal', 'fun', 'spicy'])] },
   'grok-imagine/image-to-video': { name: 'Grok Imagine · Image to video', type: 'video', in: { start: ['image_urls', 1] }, extra: () => [P('aspect_ratio', 'string', '16:9', ['16:9', '9:16', '1:1', '3:2', '2:3']), P('resolution', 'string', '480p', ['480p', '720p']), P('duration', 'string', '6', ['6', '10']), P('mode', 'string', 'normal', ['normal', 'fun', 'spicy'])] },
   'wan/2-7-text-to-video': { name: 'Wan 2.7 · Text to video', type: 'video', in: {}, extra: () => [P('ratio', 'string', '16:9', ['16:9', '9:16', '1:1']), P('resolution', 'string', '720p', ['720p', '1080p']), P('duration', 'integer', 5, [5, 10]), P('negative_prompt', 'string', null), P('seed', 'integer', null)] },
@@ -204,6 +207,7 @@ const generic = (id) => ({
 const DOCS = 'https://docs.kie.ai';
 const CATALOG_CACHE = path.join(ROOT, '.cache', 'kie-catalog.json');
 const CATALOG_TTL = 24 * 3600 * 1000;
+const CATALOG_V = 3; // 2: each model keeps the description of its request. 3: and how long its prompt may be. An older catalogue is read again at once.
 const SKIP_CATEGORY = /^(quickstart|common|chat|claude|gemini|grok|codex|kimi|deepseek[-\w]*|elevenlabs|gemini-omni-audio|gemini-omni-character)$/;
 const SKIP_PATH = /-tts$|text-to-speech|text-to-dialogue|audio-isolation|-openai$|human-identification|subject-detection|segment-map|layer-decomposition|video-to-video-lip-sync/;
 const VIDEO_HINT = /video|animate|motion|extend|transition|omnihuman|infinitalk|lip-sync|avatar|r2v|i2v|t2v|v2v|seedance|kling|hailuo|happyhorse|pixverse|vidu|minimax-h3|wan\/|ltx/i;
@@ -248,27 +252,124 @@ async function listPages() {
   }
   return out;
 }
-// One page → { id, input example }.
+// Each page also carries the full description of its request (every field with its choices, limits and default) in the
+// data the page is drawn from: one flat list, in which objects and arrays hold positions in that same list. It is what
+// Kie checks a request against, so choices read from it are the ones it accepts; the example shows only one value per
+// field. docOf reads it into a small table: { field: { t: type, e: choices, d: default, min, max, n: most files, r: required } }.
+function docOf(html, id) {
+  try {
+    for (const m of html.matchAll(/enqueue\(("(?:[^"\\]|\\.)*")\)/g)) {
+      let flat; try { flat = JSON.parse(JSON.parse(m[1])); } catch { continue; }
+      if (!Array.isArray(flat)) continue;
+      const memo = new Map();
+      const get = (i) => {
+        if (!Number.isInteger(i)) return undefined;
+        if (i < 0) return i === -7 ? null : undefined;
+        if (memo.has(i)) return memo.get(i);
+        const v = flat[i];
+        if (v === null || typeof v !== 'object') { memo.set(i, v); return v; }
+        if (Array.isArray(v)) {
+          if (typeof v[0] === 'string') { memo.set(i, undefined); return undefined; } // dates and other special values
+          const a = []; memo.set(i, a); for (const x of v) a.push(get(x)); return a;
+        }
+        const o = {}; memo.set(i, o);
+        for (const [k, x] of Object.entries(v)) { const name = flat[Number(k.slice(1))]; if (typeof name === 'string') o[name] = get(x); }
+        return o;
+      };
+      // The request: the one object that describes both "model" and "input".
+      const seen = new Set(); let req = null;
+      (function walk(o, depth) {
+        if (!o || typeof o !== 'object' || seen.has(o) || req || depth > 80) return; seen.add(o);
+        const p = o.properties;
+        if (p && typeof p === 'object' && p.model && p.input && typeof p.input === 'object') {
+          const ids = [].concat((p.model && p.model.enum) || [], (p.model && p.model.default) || []);
+          if (!id || !ids.length || ids.includes(id)) { req = o; return; }
+        }
+        for (const v of Array.isArray(o) ? o : Object.values(o)) walk(v, depth + 1);
+      })(get(0), 0);
+      if (!req) continue;
+      const inp = req.properties.input;
+      // Some models describe several ways to call them (first frame only, first and last…): the fields of each are pooled.
+      const props = { ...(inp.properties || {}) };
+      for (const b of [].concat(inp.oneOf || [], inp.anyOf || [])) for (const [k, p] of Object.entries((b && b.properties) || {})) if (!(k in props)) props[k] = p;
+      const required = new Set(Array.isArray(inp.required) ? inp.required : []);
+      const plain = (x) => ['string', 'number', 'boolean'].includes(typeof x);
+      const out = {};
+      for (const [k, p] of Object.entries(props)) {
+        if (!p || typeof p !== 'object') continue;
+        const t = Array.isArray(p.type) ? p.type.find((x) => x !== 'null') : p.type; if (typeof t !== 'string') continue;
+        const d = { t };
+        const e = Array.isArray(p.enum) ? p.enum.filter(plain) : [];
+        if (e.length) d.e = e;
+        if (plain(p.default)) d.d = p.default;
+        if (t === 'string' && Number.isFinite(p.maxLength) && p.maxLength > 0) d.len = p.maxLength; // the longest text Kie takes here
+        if (Number.isFinite(p.minimum) && Number.isFinite(p.maximum) && p.minimum < p.maximum) { d.min = p.minimum; d.max = p.maximum; }
+        if (t === 'array' && Number.isFinite(p.maxItems)) d.n = p.maxItems;
+        if (required.has(k)) d.r = 1;
+        // A length given only in words ("Optional duration: 3s - 15s").
+        if (k === 'duration' && !d.e && d.min === undefined) { const r = /(\d+)\s*s?\s*(?:-|–|to)\s*(\d+)\s*s?\b/.exec(String(p.description || '')); if (r && Number(r[1]) < Number(r[2]) && Number(r[2]) <= 120) { d.min = Number(r[1]); d.max = Number(r[2]); } }
+        out[k] = d;
+      }
+      if (Object.keys(out).length) return out;
+    }
+  } catch { /* a page laid out some other way: its example is used on its own */ }
+  return null;
+}
+// One page → { id, input example, doc }.
 async function readPage(href) {
-  const t = strip(await text(`${DOCS}${href}`));
+  const html = await text(`${DOCS}${href}`);
+  const t = strip(html);
   const m = /--data(?:-raw)? '(\{.*?\})'\s+Response/.exec(t); if (!m) return null;
   let body = m[1].replace(/' \\ '' s/g, "'s");
   let j = null;
   try { j = JSON.parse(body); } catch { /* fall back to a rough read */ }
-  if (j) return { id: j.model, input: j.input || {} };
+  if (j) return { id: j.model, input: j.input || {}, doc: docOf(html, j.model) };
   const id = (/"model":\s*"([^"]+)"/.exec(body) || [])[1]; if (!id) return null;
   const inner = body.split('"input"')[1] || '';
   const input = {}; for (const k of inner.matchAll(/"([a-z_]+)":\s*("([^"]*)"|true|false|-?\d+(?:\.\d+)?|\[)/g)) input[k[1]] = k[3] !== undefined ? k[3] : k[2] === 'true' ? true : k[2] === 'false' ? false : k[2] === '[' ? [] : Number(k[2]);
-  return { id, input };
+  return { id, input, doc: docOf(html, id) };
 }
-// Turn an example request into a model entry: ports from the file fields, controls from the rest.
-function fromExample(id, title, input, href) {
+// Turn an example request into a model entry: ports from the file fields, controls from the rest. Where the page's own
+// description was read (doc), choices, limits and what is required come from it; the example then only supplies defaults.
+function fromExample(id, title, input, href, doc) {
   const type = VIDEO_HINT.test(`${id} ${href}`) && !/image-to-image|text-to-image|image-edit|edit$|upscale\/image|image-upscale/.test(`${id} ${href}`) ? 'video' : 'image';
-  const spec = { name: tidyName(title), type, in: {}, fixed: {}, asString: [], params: [] };
+  const spec = { name: tidyName(title), type, in: {}, fixed: {}, asString: [], params: [], requires: [] };
+  const D = doc || {};
+  // A field that takes files. A list stays a list even when it holds one file (Kling 2.6 takes "image_urls" of one).
+  const file = (k, spare) => {
+    const [role, multi] = ROLE_OF[k]; const d = D[k];
+    if (spare && spec.in[role]) return;
+    const list = d ? d.t === 'array' : multi;
+    spec.in[role] = [k, list ? (d && d.n) || 10 : 1, list];
+    if (d && d.r && !spec.requires.includes(role)) spec.requires.push(role);
+  };
+  // A setting the description spells out. False when it says too little, and the example is read the old way.
+  const documented = (k, v, d) => {
+    if (!d || k === 'negative_prompt' || k === 'seed') return false;
+    if (d.t === 'boolean') { spec.params.push(P(k, 'boolean', typeof v === 'boolean' ? v : d.d === true)); return true; }
+    const num = d.t === 'integer' || d.t === 'number';
+    if (!num && d.t !== 'string') return false;
+    const ranged = d.min !== undefined && d.max !== undefined;
+    if (ranged && (num || k === 'duration')) {
+      const n = Number(v); const def = Math.max(d.min, Math.min(d.max, v !== '' && v !== null && Number.isFinite(n) ? n : Number.isFinite(Number(d.d)) ? Number(d.d) : d.min));
+      spec.params.push(P(k, 'integer', def, null, { min: d.min, max: d.max }));
+      if (!num) spec.asString.push(k);
+      return true;
+    }
+    if (!d.e) return false;
+    const en = num ? d.e.map(Number).filter(Number.isFinite) : d.e.map(String);
+    if (!en.length) return false;
+    const pick = (x) => en.find((e) => String(e) === String(x));
+    const def = pick(v) !== undefined ? pick(v) : pick(d.d) !== undefined ? pick(d.d) : en[0];
+    spec.params.push(P(k, num ? 'integer' : 'string', def, en));
+    if (!num && k === 'duration') spec.asString.push(k);
+    return true;
+  };
   for (const [k, v] of Object.entries(input)) {
     if (k === 'prompt' || k === 'callBackUrl') continue;
-    if (ROLE_OF[k]) { const [role, multi] = ROLE_OF[k]; spec.in[role] = [k, multi ? 10 : 1]; continue; }
+    if (ROLE_OF[k]) { file(k); continue; }
     if (FIXED_FALSE.has(k)) { spec.fixed[k] = false; continue; }
+    if ((v === null || typeof v !== 'object') && documented(k, v, D[k])) continue;
     if (typeof v === 'boolean') spec.params.push(P(k, 'boolean', v));
     else if (typeof v === 'number') spec.params.push(P(k, 'integer', v, null, k === 'duration' ? { min: 2, max: 15 } : { min: 0, max: 100 }));
     else if (typeof v === 'string') {
@@ -281,7 +382,20 @@ function fromExample(id, title, input, href) {
     }
     // arrays that are not files (multi_prompt, elements…) are advanced features the node does not expose
   }
-  spec.noPrompt = !('prompt' in input);
+  // What the description lists and the example leaves out: a place for a file, and the shape and size of the result.
+  for (const [k, d] of Object.entries(D)) {
+    if (k in input) continue;
+    if (ROLE_OF[k]) file(k, true);
+    else if ((k === 'aspect_ratio' || k === 'resolution') && d.t === 'string' && d.e) documented(k, d.d, d);
+  }
+  // What Kie insists on receiving: a control's value is always sent, and a field with no control goes as the example has it.
+  for (const [k, d] of Object.entries(D)) {
+    if (!d.r || k === 'prompt' || ROLE_OF[k] || k in spec.fixed) continue;
+    const p = spec.params.find((x) => x.name === k);
+    if (p) p.required = true;
+    else if (['string', 'number', 'boolean'].includes(typeof input[k])) spec.fixed[k] = input[k];
+  }
+  spec.noPrompt = !('prompt' in input) && !D.prompt;
   spec.extra = () => spec.params;
   return spec;
 }
@@ -289,20 +403,29 @@ async function scrapeCatalogue() {
   const pages = await listPages();
   const models = {};
   const hrefs = [...pages.keys()];
-  const worker = async () => { while (hrefs.length) { const href = hrefs.shift(); try { const r = await readPage(href); if (r && r.id) models[r.id] = { title: pages.get(href), href, input: r.input }; } catch { /* page unavailable */ } } };
+  const missed = new Set();
+  const known = new Set(Object.values(readCatalog().models || {}).map((m) => m.href)); // pages that were read before
+  const worker = async () => { while (hrefs.length) { const href = hrefs.shift(); try { const r = await readPage(href); if (r && r.id) models[r.id] = { title: pages.get(href), href, input: r.input, ...(r.doc ? { doc: r.doc } : {}) }; else if (known.has(href)) missed.add(href); } catch { missed.add(href); } } };
   await Promise.all(Array.from({ length: 10 }, worker));
   if (!Object.keys(models).length) throw new Error('No model pages could be read');
-  catalog = { at: Date.now(), models }; writeCatalog();
+  // A page that did not answer this time (Kie's site turns some away when many are asked for at once) is tried once more,
+  // one at a time; a model still unread keeps what was known of it, so it does not vanish from the list for a day.
+  for (const href of [...missed]) { try { const r = await readPage(href); if (r && r.id) { models[r.id] = { title: pages.get(href), href, input: r.input, ...(r.doc ? { doc: r.doc } : {}) }; missed.delete(href); } } catch { /* still unavailable */ } }
+  for (const [id, m] of Object.entries(readCatalog().models || {})) if (!models[id] && missed.has(m.href)) models[id] = m;
+  catalog = { at: Date.now(), v: CATALOG_V, models }; writeCatalog();
   return catalog;
 }
 // The catalogue as specs keyed by id, refreshed in the background when it is a day old. First use waits a little.
 async function catalogueSpecs() {
   const c = readCatalog();
-  const stale = Date.now() - (c.at || 0) > CATALOG_TTL || !Object.keys(c.models || {}).length;
+  const stale = Date.now() - (c.at || 0) > CATALOG_TTL || c.v !== CATALOG_V || !Object.keys(c.models || {}).length;
   if (stale && !scraping) scraping = scrapeCatalogue().catch(() => null).finally(() => { scraping = null; });
-  if (scraping && !Object.keys(c.models || {}).length) await Promise.race([scraping, new Promise((r) => setTimeout(r, 15000))]);
+  // With nothing to show yet, wait a little. A catalogue from before the descriptions were kept has the old guessed
+  // choices, which Kie turns away, so that one is waited for too (once, about a quarter of a minute).
+  const old = c.v !== CATALOG_V && Object.keys(c.models || {}).length;
+  if (scraping && (old || !Object.keys(c.models || {}).length)) await Promise.race([scraping, new Promise((r) => setTimeout(r, old ? 40000 : 15000))]);
   const out = {};
-  for (const [id, m] of Object.entries(readCatalog().models || {})) { try { out[id] = fromExample(id, m.title, m.input || {}, m.href || ''); } catch { /* skip odd page */ } }
+  for (const [id, m] of Object.entries(readCatalog().models || {})) { try { out[id] = fromExample(id, m.title, m.input || {}, m.href || '', m.doc); } catch { /* skip odd page */ } }
   return out;
 }
 let specCache = {};
@@ -323,15 +446,24 @@ async function call(key, url, opts = {}) {
 function mediasFor(spec) {
   const out = [];
   for (const [role, [param, max]] of Object.entries(spec.in)) {
-    if (role === 'frames') { out.push({ role: 'start_image', param, multi: false }, { role: 'end_image', param, multi: false }); continue; }
+    if (role === 'frames') { out.push({ role: 'start_image', param, multi: false, ...((spec.requires || []).includes('frames') ? { required: true } : {}) }, { role: 'end_image', param, multi: false }); continue; }
     const r = role === 'start' ? 'start_image' : role === 'end' ? 'end_image' : role;
     out.push({ role: r, param, multi: max > 1, max, ...((spec.requires || []).includes(role) ? { required: true } : {}) });
   }
   return out;
 }
+// The longest prompt a model takes, in characters: what its entry here says, else what Kie's page for it says
+// (Seedream 5 Pro and 5.5: 5,000; Seedream 4.5: 3,000), else the model's own cap. 0 when nothing is known. Kie turns a
+// longer prompt away, so the node counts against this and stops before anything is sent.
+function promptMaxOf(id, spec) {
+  const doc = (readCatalog().models || {})[id];
+  const said = doc && doc.doc && doc.doc.prompt && doc.doc.prompt.len;
+  return spec.promptMax || (Number.isFinite(said) && said >= 100 ? said : 0) || promptLimit(id);
+}
 function toModel(id) {
   const spec = specFor(id);
-  const params = [...(spec.noPrompt ? [] : [P('prompt', 'string', null, null, { required: true, ...(spec.promptMax ? { maxLength: spec.promptMax } : {}) })]), ...spec.extra()];
+  const max = promptMaxOf(id, spec);
+  const params = [...(spec.noPrompt ? [] : [P('prompt', 'string', null, null, { required: true, ...(max ? { maxLength: max } : {}) })]), ...spec.extra()];
   return { job_type: PREFIX + id, display_name: spec.name, description: '', type: spec.type, provider: 'kie', slug: id, params, medias: mediasFor(spec), ...(spec.note ? { note: spec.note } : {}) };
 }
 async function listModels(key) {
@@ -363,12 +495,36 @@ async function publicUrl(key, m) {
   return url;
 }
 
+// The settings a node always shows a value for.
+const SHOWN = new Set(['aspect_ratio', 'ratio', 'size', 'image_size', 'resolution', 'quality', 'mode', 'duration', 'background', 'output_format', 'sound', 'audio', 'generate_audio']);
+// A setting in the form the model takes it. A node can carry a value from before the model's list changed, or one saved
+// by a switch that wrote "on" and "off": a switch becomes true or false, and a choice that is not on the list is matched
+// without regard to capitals ("4K" for "4k") or, failing that, replaced by the model's own default.
+function tidyValue(p, v) {
+  if (v === undefined || v === null || v === '') return v;
+  if (p.type === 'boolean') return v === true || /^(true|on|yes|1)$/i.test(String(v));
+  if (Array.isArray(p.enum) && p.enum.length && !p.enum.some((e) => String(e) === String(v))) {
+    const same = p.enum.find((e) => String(e).toLowerCase() === String(v).toLowerCase());
+    return same !== undefined ? same : p.default;
+  }
+  return v;
+}
+
 async function generate(key, model, params, medias, count, _schema, ctl) {
   const id = model.replace(PREFIX, '');
   const spec = specFor(id);
   const input = { ...(spec.fixed || {}) };
   if (!spec.noPrompt && params.prompt && !spec.dialogue && !spec.turns) input[spec.promptField || 'prompt'] = params.prompt;
-  for (const p of spec.extra()) { const v = params[p.name]; if (v !== undefined && v !== null && v !== '') input[p.name] = (spec.asString || []).includes(p.name) ? String(v) : p.type === 'integer' || p.type === 'number' ? Number(v) : v; }
+  for (const p of spec.extra()) {
+    let v = tidyValue(p, params[p.name]);
+    // A control left alone still shows a value, and Kie turns away a request that lacks a field it requires ("This field
+    // is required"): the value on show is sent.
+    if ((v === undefined || v === null || v === '') && spec.type !== 'audio' && (p.required || SHOWN.has(p.name))) v = p.default;
+    // "auto" on a video model means "the shape of what was connected". With nothing connected there is nothing to follow,
+    // so the field is left out and the model uses its own shape (Kling 4.0: 16:9).
+    if (spec.type === 'video' && !p.required && (p.name === 'aspect_ratio' || p.name === 'ratio') && String(v).toLowerCase() === 'auto' && !medias.length) continue;
+    if (v !== undefined && v !== null && v !== '') input[p.name] = (spec.asString || []).includes(p.name) ? String(v) : p.type === 'integer' || p.type === 'number' ? Number(v) : v;
+  }
   if (spec.type === 'audio' && !spec.noPrompt && !input.voice && !spec.dialogue && !spec.turns) input.voice = VOICES[0].id;
   if (spec.turns) {
     // Gemini: who speaks (one or two voices), then the lines in order.
@@ -387,7 +543,7 @@ async function generate(key, model, params, medias, count, _schema, ctl) {
   }
   // Media by role, in the order connected.
   const byRole = {}; for (const m of medias) (byRole[m.role] ||= []).push(m);
-  for (const [role, [param, max]] of Object.entries(spec.in)) {
+  for (const [role, [param, max, list]] of Object.entries(spec.in)) {
     if (role === 'frames') {
       const urls = []; for (const r of ['start_image', 'end_image']) for (const m of byRole[r] || []) urls.push(await publicUrl(key, m));
       if (urls.length) input[param] = urls.slice(0, max);
@@ -396,13 +552,13 @@ async function generate(key, model, params, medias, count, _schema, ctl) {
     const r = role === 'start' ? 'start_image' : role === 'end' ? 'end_image' : role;
     const items = byRole[r] || []; if (!items.length) continue;
     const urls = []; for (const m of items.slice(0, max)) urls.push(await publicUrl(key, m));
-    input[param] = max > 1 ? urls : urls[0];
+    input[param] = max > 1 || list ? urls : urls[0];
   }
   const unused = medias.filter((m) => !Object.keys(spec.in).some((role) => (role === 'frames' ? ['start_image', 'end_image'] : [role === 'start' ? 'start_image' : role === 'end' ? 'end_image' : role]).includes(m.role)));
   if (unused.length) { const what = unused[0].role.replace('_', ' '); throw new ApiError(`${spec.name} doesn't take ${/^[aeiou]/.test(what) ? 'an' : 'a'} ${what} input.`); }
   const tooLong = (msg) => {
     if (!/text length|maximum limit|too long/i.test(msg)) return msg;
-    const len = String(input.prompt || '').length; const lim = promptLimit(id);
+    const len = String(input.prompt || '').length; const lim = promptMaxOf(id, spec);
     return `${spec.name} rejected the prompt as too long: ${len.toLocaleString()} characters${lim ? `, ${Math.max(0, len - lim).toLocaleString()} over its ${lim.toLocaleString()} limit. Shorten it by ${Math.max(0, len - lim).toLocaleString()} characters` : ''}.`;
   };
   require('./common.js').aboutToSend(ctl);
@@ -436,7 +592,192 @@ async function job(key, id) {
   return { id, status: 'completed', result_url: local[0], extra_urls: local.slice(1) };
 }
 
+// ---------- what a run costs ----------
+// Kie publishes its whole price list (kie.ai/pricing): one row per way a model can be run, in credits, with the dollar
+// figure beside it. "Kling 3.0, video, with audio-1080P: 30.2 per second". The list is read once a day and kept, so an
+// estimate needs no key and costs nothing. A row says in words which settings it is for; `features` reads those words
+// and `price` picks the row that fits the node. Where the list does not settle it, the answer is the range.
+const PRICES_URL = process.env.KIE_PRICES || 'https://api.kie.ai/client/v1/model-pricing/page';
+const PRICES_CACHE = path.join(ROOT, '.cache', 'kie-prices.json');
+const PRICES_TTL = 24 * 3600 * 1000;
+const CREDIT_USD = 0.005; // what Kie charges for a credit; a row's own dollar figure is used when it has one
+let priceList = null, pricing = null;
+function readPrices() { if (priceList) return priceList; try { priceList = JSON.parse(fs.readFileSync(PRICES_CACHE, 'utf8')); } catch { priceList = { at: 0, rows: [] }; } return priceList; }
+async function fetchPrices() {
+  const rows = [];
+  for (let page = 1, pages = 1; page <= pages && page <= 40; page++) {
+    const r = await fetchJson(PRICES_URL, { method: 'POST', body: { pageNum: page, pageSize: 100, modelDescription: '', interfaceType: '' }, timeoutMs: 30000 });
+    const d = r && r.data; if (!d || !Array.isArray(d.records)) throw new Error('Unexpected price list');
+    pages = Number(d.pages) || 1;
+    for (const x of d.records) { const c = Number(x.creditPrice); if (x.modelDescription && Number.isFinite(c)) rows.push({ d: String(x.modelDescription), c, u: String(x.creditUnit || ''), usd: Number(x.usdPrice), a: String(x.anchor || '') }); }
+  }
+  if (rows.length < 50) throw new Error('The price list came back nearly empty');
+  priceList = { at: Date.now(), rows }; byModel = null;
+  try { fs.mkdirSync(path.dirname(PRICES_CACHE), { recursive: true }); fs.writeFileSync(PRICES_CACHE, JSON.stringify(priceList)); } catch { /* kept in memory */ }
+}
+// The list, a day old at most. The first read waits a few seconds for it; after that a stale list is used while a new one loads.
+async function priceRows() {
+  const p = readPrices();
+  if (Date.now() - (p.at || 0) > PRICES_TTL && !pricing && process.env.KIE_PRICES !== 'off') {
+    pricing = fetchPrices().catch(() => { readPrices().at = Date.now() - PRICES_TTL + 3600 * 1000; }).finally(() => { pricing = null; });
+  }
+  if (pricing && !p.rows.length) await Promise.race([pricing, new Promise((r) => setTimeout(r, 8000))]);
+  return readPrices().rows;
+}
+// Rows whose link does not name the model, by the words they open with.
+const PRICE_ALIAS = [
+  [/^google nano banana pro\b/i, 'nano-banana-pro'], [/^google nano banana 2\b/i, 'nano-banana-2'], [/^google nano banana, /i, 'google/nano-banana'],
+  [/^kling 3\.0, video/i, 'kling-3.0/video'], [/^kling 3\.0 turbo, (image|text)-to-video/i, (m) => `kling/v3-turbo-${m[1].toLowerCase()}-to-video`],
+  [/^kling 3\.0 motion control/i, 'kling-3.0/motion-control'], [/^kling 2\.6 motion control/i, 'kling-2.6/motion-control'], [/^kling 2\.6, image-to-video/i, 'kling-2.6/image-to-video'],
+  [/^seedream 5 pro, image-to-image/i, 'seedream/5-pro-image-to-image'], [/^seedream 3\.0/i, 'bytedance/seedream'],
+  [/^topaz image upscaler/i, 'topaz/image-upscale'], [/^topaz video upscaler/i, 'topaz/video-upscale'],
+  [/^kie image upscale/i, 'kie/image-upscale'], [/^kie video upscale/i, 'video/upscale'],
+  [/^elevenlabs v3, text to dialogue/i, 'elevenlabs/text-to-dialogue-v3'],
+  [/^gemini 3\.8 flash-lite tts/i, 'google/gemini-3-8-flash-lite-tts'], [/^gemini 3\.8 flash tts/i, 'google/gemini-3-8-flash-tts'],
+  [/^wan ?3\.0 video prime/i, 'wan/3-0-video-prime'], [/^wan ?3\.0 video/i, 'wan/3-0-video'], [/^wan 2\.7 image$/i, 'wan/2-7-image'],
+  [/^wan 2\.2 animate, 2\.2 animate (replace|move)/i, (m) => `wan/2-2-animate-${m[1].toLowerCase()}`], [/^wan 2\.2 a14b turbo api speech to video/i, 'wan/2-2-a14b-speech-to-video-turbo'],
+  [/^qwen-image-2\.1, text to image/i, 'qwen2-1/text-to-image'], [/^qwen z-image/i, 'z-image'],
+  [/^qwen image, (text-to-image|image-to-image)/i, (m) => `qwen/${m[1].toLowerCase()}`], [/^qwen image-edit/i, 'qwen/image-edit'],
+  [/^gpt-image-2-5-flare, (image|text)-to-image/i, (m) => `gpt-image-2-5-flare-${m[1].toLowerCase()}-to-image`],
+  [/^meigen-ai infinitetalk/i, 'infinitalk/from-audio'], [/^recraft remove background/i, 'recraft/remove-background'], [/^recraft crisp upscale/i, 'recraft/crisp-upscale'],
+  [/^ideogram character, /i, 'ideogram/character'],
+];
+// Models the list prices under a sibling's name ("Text / Image to Video" filed under image to video).
+const PRICE_SHARE = {
+  'pixverse-v6/text-to-video': 'pixverse-v6/image-to-video', 'pixverse-v6-max/text-to-video': 'pixverse-v6-max/image-to-video',
+  'gpt-image-2-6/flare-image-to-image': 'gpt-image-2-6/flare-text-to-image', 'gpt-image-2-6/sunburst-image-to-image': 'gpt-image-2-6/sunburst-text-to-image',
+};
+// A setting whose name does not say which row it means: Kling 3.0's modes are sizes, and so are Seedream 5 Pro's qualities.
+const PRICE_HINT = {
+  'kling-3.0/video': { mode: { std: '720p', pro: '1080p', '4k': '4k' } },
+  'seedream/5-pro-text-to-image': { quality: { basic: '1k', high: '2k' } }, 'seedream/5-pro-image-to-image': { quality: { basic: '1k', high: '2k' } },
+};
+const TIERS = ['pro', 'standard', 'fast', 'quality', 'lite', 'turbo', 'balanced', 'high', 'medium', 'low', 'basic', 'max', 'ultra'];
+// What a row is for, read from its words (the part after the model's name).
+function features(row) {
+  const cut = row.d.indexOf(','); const v = (cut < 0 ? '' : row.d.slice(cut + 1)).toLowerCase();
+  const f = { res: [], tier: [], fac: [] };
+  for (const m of v.matchAll(/(\d{3,4})\s*p\b/g)) f.res.push(`${m[1]}p`);
+  for (const m of v.matchAll(/(?:(\d)\/)?(\d(?:\.\d)?)\s*k\b/g)) { if (m[1]) f.res.push(`${m[1]}k`); f.res.push(`${m[2]}k`); }
+  for (const m of v.matchAll(/(?:(\d)x\/)?(\d)x\b/g)) { if (m[1]) f.fac.push(m[1]); f.fac.push(m[2]); }
+  const d = /(\d+(?:\.\d+)?)\s*s\b/.exec(v); if (d) f.dur = Number(d[1]);
+  if (/without audio|no (native )?audio/.test(v)) f.audio = false; else if (/with (native )?audio/.test(v)) f.audio = true;
+  if (/no video|without video/.test(v)) f.vin = false; else if (/with video/.test(v)) f.vin = true;
+  for (const t of TIERS) if (new RegExp(`(^|[^a-z])${t}([^a-z]|$)`).test(v.replace(/\bstd\b/g, 'standard'))) f.tier.push(t);
+  // Charged on top of a run, or by the token: not a price for the run itself.
+  f.perInput = /\(each\)|input image|first image free|(^|,)\s*input\b/.test(v);
+  f.extra = f.perInput || /add-on|image input|video input, |svg output|cached/.test(v) || /token/i.test(row.u);
+  f.speech = /audio output/.test(v) && /token/i.test(row.u);
+  return f;
+}
+let byModel = null;
+function pricesByModel(rows) {
+  if (byModel) return byModel;
+  const ids = new Set([...Object.keys(M), ...Object.keys((readCatalog().models) || {})]);
+  byModel = new Map();
+  for (const row of rows) {
+    let id = null;
+    const a = /[?&]model=([^&#]+)/.exec(row.a); if (a) { try { id = decodeURIComponent(a[1]); } catch { id = null; } }
+    if (!id) { const head = row.d.split(',')[0].trim(); if (ids.has(head)) id = head; }
+    if (!id) for (const [re, to] of PRICE_ALIAS) { const m = re.exec(row.d); if (m) { id = typeof to === 'function' ? to(m) : to; break; } }
+    if (!id) continue;
+    if (!byModel.has(id)) byModel.set(id, []);
+    byModel.get(id).push({ ...row, f: features(row) });
+  }
+  return byModel;
+}
+const usdOf = (row) => (Number.isFinite(row.usd) && row.usd > 0 ? row.usd : row.c * CREDIT_USD);
+// One output of this model with these settings: { credits, usd, creditsMax?, usdMax?, approx?, basis, rate? }, or null
+// when Kie's list has no row for it.
+async function price(key, model, ctx) {
+  const id = model.slug || model.job_type.replace(PREFIX, '');
+  const map = pricesByModel(await priceRows());
+  const rows = map.get(id) || map.get(PRICE_SHARE[id]);
+  if (!rows || !rows.length) return null;
+  const spec = specFor(id); const params = ctx.params || {}; const roles = ctx.roles || {};
+  const defs = Object.fromEntries(spec.extra().map((p) => [p.name, p.default]));
+  const val = (name) => { const v = params[name]; return v === undefined || v === null || v === '' || v === '__auto__' ? defs[name] : v; };
+  const low = (x) => (x === undefined || x === null ? '' : String(x).toLowerCase().replace(/\s+/g, ''));
+  const hint = PRICE_HINT[id] || {};
+  // The size the node is set to, wherever this model keeps it.
+  let res = '';
+  for (const name of ['resolution', 'image_resolution', 'size', 'image_size', 'quality', 'mode']) {
+    const v = low(val(name)); if (!v) continue;
+    if (hint[name] && hint[name][v]) { res = hint[name][v]; break; }
+    if (/^\d{3,4}p$|^\d(\.\d)?k$/.test(v)) { res = v; break; }
+  }
+  const dur = Number(val('duration')); const hasDur = Number.isFinite(dur) && dur > 0;
+  const soundKey = ['sound', 'audio', 'generate_audio', 'generate_audio_switch'].find((n) => n in defs);
+  const audio = soundKey ? (val(soundKey) === true || /^(true|on|yes|1)$/i.test(String(val(soundKey)))) : undefined;
+  const vin = (roles.video || 0) > 0;
+  const tiers = ['mode', 'quality', 'rendering_speed', 'model_type', 'variant', 'speed'].map((n) => low(val(n)).replace(/^std$/, 'standard')).filter((t) => TIERS.includes(t));
+  const fac = low(val('upscale_factor'));
+
+  const base = rows.filter((r) => !r.f.extra);
+  const fits = (r, timed) => {
+    const f = r.f;
+    if (f.res.length && res && !f.res.includes(res)) return false;
+    if (timed && f.dur !== undefined && hasDur && !/second/.test(r.u) && f.dur !== dur) return false;
+    if (f.audio !== undefined && audio !== undefined && f.audio !== audio) return false;
+    if (f.vin !== undefined && f.vin !== vin) return false;
+    if (f.tier.length && tiers.length && !f.tier.some((t) => tiers.includes(t))) return false;
+    if (f.fac.length && fac && !f.fac.includes(fac)) return false;
+    return true;
+  };
+  let scaled = false;
+  let cand = base.filter((r) => fits(r, true));
+  // A length the list has no row for (7 s where it lists 5 and 10): the nearest rows, at their rate per second.
+  if (!cand.length && hasDur) { cand = base.filter((r) => fits(r, false) && r.f.dur); scaled = cand.length > 0; }
+  if (vin && cand.some((r) => r.f.vin === true)) cand = cand.filter((r) => r.f.vin === true);
+  let loose = false;
+  if (!cand.length) { cand = base; loose = true; }
+  // A spoken line billed by the token: about 25 audio tokens to a second, and about 15 characters spoken in one.
+  const speech = rows.find((r) => r.f.speech);
+  if (!cand.length && speech) {
+    const chars = ctx.chars || 0; if (!chars) return null; // nothing to say yet
+    const credits = (chars / 15) * 25 * speech.c / 1e6;
+    return { credits, usd: credits * (usdOf(speech) / speech.c), approx: true, basis: `about ${Math.max(1, Math.round(chars / 15))} s of speech`, rate: `${speech.c} credits per million audio tokens` };
+  }
+  if (!cand.length) return null;
+  const said = [];
+  const one = (r) => {
+    let n = 1; const u = r.u.toLowerCase();
+    if (scaled) n = dur / r.f.dur;
+    else if (/second/.test(u)) { if (!hasDur) return null; n = dur; }
+    else if (/1000 characters/.test(u)) n = (ctx.chars || 0) / 1000;
+    else if (/megapixel|minute/.test(u)) return null;
+    return { credits: r.c * n, usd: usdOf(r) * n };
+  };
+  const got = cand.map(one).filter(Boolean);
+  if (!got.length) {
+    // Billed by something the node does not set (the seconds of a clip being upscaled): the rate itself.
+    const lo = cand.reduce((a, b) => (a.c <= b.c ? a : b));
+    return { credits: lo.c, usd: usdOf(lo), per: lo.u.replace(/^per /, ''), approx: cand.some((r) => r.c !== lo.c), basis: lo.d.split(',').slice(1).join(',').trim() || lo.d };
+  }
+  // Each picture handed in, where the list charges for them.
+  let addC = 0, addU = 0;
+  const pics = (roles.image || 0) + (roles.start_image || 0) + (roles.end_image || 0);
+  const per = rows.find((r) => r.f.perInput && /image/.test(r.u) && (!r.f.res.length || !res || r.f.res.includes(res)));
+  if (per && pics) { const n = /first image free/i.test(per.d) ? pics - 1 : pics; if (n > 0) { addC = per.c * n; addU = usdOf(per) * n; said.push(`${n} input image${n === 1 ? '' : 's'}`); } }
+  const lo = got.reduce((a, b) => (a.credits <= b.credits ? a : b)), hi = got.reduce((a, b) => (a.credits >= b.credits ? a : b));
+  if (res) said.unshift(/k$/.test(res) ? res.toUpperCase() : res);
+  if (hasDur && cand.some((r) => /second/.test(r.u) || r.f.dur !== undefined)) said.push(`${dur} s`);
+  if (audio !== undefined && cand.some((r) => r.f.audio !== undefined)) said.push(audio ? 'with sound' : 'no sound');
+  if (vin && cand.some((r) => r.f.vin === true)) said.push('video input');
+  if (/1000 characters/.test(cand[0].u)) said.push(`${(ctx.chars || 0).toLocaleString()} characters`);
+  const range = hi.credits > lo.credits;
+  const first = cand[0];
+  return {
+    credits: lo.credits + addC, usd: lo.usd + addU,
+    ...(range ? { creditsMax: hi.credits + addC, usdMax: hi.usd + addU } : {}),
+    ...(scaled || loose || range ? { approx: true } : {}),
+    basis: said.join(', ') || (range ? 'depends on the size of the result' : first.d.split(',').slice(1).join(',').trim() || 'one run'),
+    rate: scaled ? `About ${Number((lo.credits / dur).toFixed(2))} credits a second, worked out from the ${first.f.dur} s price` : `${first.c} credit${first.c === 1 ? '' : 's'} ${first.u}${cand.length > 1 && range ? ' and up' : ''}`,
+  };
+}
+
 module.exports = {
+  price,
   id: 'kie', name: 'Kie.ai', short: 'Kie',
   blurb: 'One key for Nano Banana, Seedream, GPT Image, Flux, Seedance, Kling, Grok Imagine, Wan, Hailuo, Topaz upscaling and ElevenLabs speech.',
   consoleUrl: 'https://kie.ai/api-key',
@@ -453,5 +794,5 @@ module.exports = {
   keyHint: (k) => { const p = parse(k); return `${p.key.slice(0, 6)}…${p.key.slice(-4)}`; },
   verify, listModels, generate, job,
   accepts: { image: true, video: true, audio: true },
-  _test: { listPages, readPage, scrapeCatalogue, fromExample, dialogueOf, VOICES },
+  _test: { listPages, readPage, scrapeCatalogue, fromExample, dialogueOf, VOICES, features, pricesByModel, priceRows, catalogueSpecs: async () => { specCache = await catalogueSpecs(); return specCache; } },
 };

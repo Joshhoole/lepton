@@ -1,0 +1,5 @@
+.lepton.json
+uploads/
+.cache/
+.DS_Store
+node_modules/

@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { fetchJson, saveResult, localFile, b64, ApiError, P } = require('./common.js');
+const { prices, rateFor, llmPrice } = require('./prices.js');
 
 const BASE = 'https://api.openai.com/v1';
 const hdr = (key) => ({ Authorization: `Bearer ${key}` });
@@ -84,7 +85,8 @@ async function generate(key, model, params, medias, count, _schema, ctl) {
       if (!d.b64_json) continue;
       const fmt = params.output_format || 'png';
       const url = saveResult(Buffer.from(d.b64_json, 'base64'), fmt === 'jpeg' ? 'image/jpeg' : fmt === 'webp' ? 'image/webp' : 'image/png', 'gptimage');
-      jobs.push({ id: `openai:done:${url}`, status: 'completed', result_url: url });
+      const usd = imageUsd(id, r.value.usage);
+      jobs.push({ id: `openai:done:${url}`, status: 'completed', result_url: url, ...(usd !== null ? { usd } : {}) });
     }
   }
   if (!jobs.length && !errors.length) errors.push('No image returned');
@@ -132,27 +134,76 @@ async function transcribe(key, f) {
   return r.text || '';
 }
 
-async function complete(key, model, { system, instructions, prompt, medias = [], params = {} }) {
+// `history` makes it a conversation (the Chat node): the turns so far, oldest first, as { role, text }. What is attached
+// rides on the first thing the user said, so the opening of the request is the same on every turn (OpenAI bills a
+// repeated opening at a lower rate).
+async function complete(key, model, { system, instructions, prompt, medias = [], params = {}, history = null }) {
   const id = model.replace(/^openai:/, '');
-  const content = [];
-  if (prompt) content.push({ type: 'input_text', text: prompt });
+  const attached = [];
   for (const m of medias) {
     const f = await localFile(m);
-    if (m.label && f.mime.startsWith('image/')) content.push({ type: 'input_text', text: `${m.label}:` });
-    if (f.mime.startsWith('image/')) content.push({ type: 'input_image', image_url: `data:${f.mime};base64,${b64(f.abs)}`, detail: 'auto' });
-    else if (f.mime.startsWith('audio/')) content.push({ type: 'input_text', text: `[${m.label ? `${m.label}: transcript` : 'Transcript'} of ${path.basename(f.abs)}]\n${await transcribe(key, f)}` });
+    if (m.label && f.mime.startsWith('image/')) attached.push({ type: 'input_text', text: `${m.label}:` });
+    if (f.mime.startsWith('image/')) attached.push({ type: 'input_image', image_url: `data:${f.mime};base64,${b64(f.abs)}`, detail: 'auto' });
+    else if (f.mime.startsWith('audio/')) attached.push({ type: 'input_text', text: `[${m.label ? `${m.label}: transcript` : 'Transcript'} of ${path.basename(f.abs)}]\n${await transcribe(key, f)}` });
     else throw new ApiError('OpenAI text models cannot read video. Use a Gemini model for video input, or connect an image.');
   }
+  const past = Array.isArray(history) ? history.filter((h) => h && h.text).map((h) => (h.role === 'assistant'
+    ? { role: 'assistant', content: [{ type: 'output_text', text: String(h.text) }] }
+    : { role: 'user', content: [{ type: 'input_text', text: String(h.text) }] })) : [];
+  const first = past.findIndex((m) => m.role === 'user');
+  if (first >= 0) past[first].content = [...attached, ...past[first].content];
+  const content = [];
+  const chat = Array.isArray(history); // in a conversation what is attached always comes first, so every turn opens alike
+  if (chat && first < 0) content.push(...attached);
+  if (prompt) content.push({ type: 'input_text', text: prompt });
+  if (!chat) content.push(...attached);
   if (instructions) content.push({ type: 'input_text', text: instructions });
   if (!content.length) content.push({ type: 'input_text', text: 'Describe the input.' });
-  const body = { model: id, input: [{ role: 'user', content }] };
+  const body = { model: id, input: [...past, { role: 'user', content }] };
   if (system) body.instructions = system;
   if (params.temperature !== undefined && !/^o\d|gpt-5/.test(id)) body.temperature = Number(params.temperature);
   const r = await fetchJson(`${BASE}/responses`, { method: 'POST', headers: hdr(key), body, timeoutMs: 300000 });
   let text = r.output_text;
   if (!text) text = (r.output || []).flatMap((o) => o.content || []).filter((c) => c.type === 'output_text').map((c) => c.text).join('').trim();
   if (!text) throw new ApiError('The model returned nothing.');
-  return { text };
+  // What it used, for the cost. OpenAI's input count includes what it read from its cache.
+  const u = r.usage || {}; const cached = (u.input_tokens_details && u.input_tokens_details.cached_tokens) || 0;
+  return { text, usage: { fresh: Math.max(0, (u.input_tokens || 0) - cached), cacheRead: cached, out: u.output_tokens || 0 } };
+}
+
+// ---------- what a run costs ----------
+// A picture's real cost, from the token counts that come back with it: text and image tokens in, image tokens out.
+function imageUsd(id, usage) {
+  const rate = rateFor('openai', id);
+  if (!rate || !usage || typeof rate.oi !== 'number') return null;
+  const d = usage.input_tokens_details || {};
+  const textIn = d.text_tokens !== undefined ? d.text_tokens : usage.input_tokens || 0;
+  return textIn * (rate.i || 0) + (d.image_tokens || 0) * (rate.ii || rate.i || 0) + (usage.output_tokens || 0) * rate.oi;
+}
+// Before it runs. OpenAI prices pictures by the token and does not say ahead of time how many a picture will take, so
+// the guide is a price per quality and size: its own list for GPT Image 1 and 1.5, and for GPT Image 2 onwards the
+// list of a reseller that passes OpenAI's rate on. "Auto" could land on any quality, so it gives the range.
+function imageGuide(id, quality, size) {
+  const t = prices().models; const base = id.replace(/-\d{4}-\d{2}-\d{2}$/, '');
+  const dims = size === '1536x1024' ? '1024-x-1536' : size.replace('x', '-x-');
+  const row = /^gpt-image-2/.test(base) ? t[`fal_ai/${quality}/${dims}/gpt-image-2`] : t[`${quality}/${size.replace('x', '-x-')}/${base}`];
+  return row && typeof row.img === 'number' ? row.img : null;
+}
+async function price(key, model, ctx) {
+  const id = model.job_type.replace(/^openai:/, ''); const params = ctx.params || {};
+  if (model.type === 'llm') return llmPrice('openai', id, ctx);
+  if (model.type === 'video') {
+    const rate = rateFor('openai', id); if (!rate || typeof rate.sec !== 'number') return null;
+    const secs = Number(params.duration) || 8;
+    return { usd: rate.sec * secs, basis: `${secs} s at $${rate.sec} a second` };
+  }
+  const qs = !params.quality || params.quality === 'auto' ? ['low', 'medium', 'high'] : [params.quality];
+  const ss = !params.size || params.size === 'auto' ? ['1024x1024', '1024x1536'] : [params.size];
+  const found = []; for (const q of qs) for (const s of ss) { const v = imageGuide(id, q, s); if (v !== null) found.push(v); }
+  if (!found.length) return null;
+  const lo = Math.min(...found), hi = Math.max(...found);
+  const said = [qs.length === 1 ? `${qs[0]} quality` : 'any quality', ss.length === 1 ? ss[0].replace('x', ' × ') : 'any size'].join(', ');
+  return { usd: lo, ...(hi > lo ? { usdMax: hi } : {}), approx: true, basis: said, rate: 'Billed by the token, so this is a guide. The real figure is recorded when the picture arrives.' };
 }
 
 module.exports = {
@@ -162,6 +213,6 @@ module.exports = {
   fields: [{ name: 'key', label: 'API key', placeholder: 'Add your API key', secret: true }],
   parseKey: (f) => (f.key || '').trim(),
   keyHint: (k) => `${k.slice(0, 7)}…${k.slice(-4)}`,
-  verify, listModels, generate, job, complete,
+  verify, listModels, generate, job, complete, price,
   accepts: { image: true, video: false, audio: true },
 };

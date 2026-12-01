@@ -44,7 +44,7 @@ const HINTS = [
   ['#selbar-download', { title: 'Download', key: '⇧⌘D', text: 'Every file in the selected nodes, as one zip.' }],
   ['#selbar-tidy', { title: 'Tidy up', text: 'Straightens the selected nodes into rows and columns, keeping their places.', tip: '⌘Z puts them back.' }],
   // a node
-  ['.node-title', { title: 'Name', text: 'Double-click to rename. @ mentions and lists use this name.' }],
+  ['.node-title', { title: 'Name', text: 'Double-click to rename. @ mentions and lists use this name.', tip: 'Name a picture "Castle" and a prompt can say @Castle.' }],
   ['.node-menu', { title: 'More', text: 'Run, rename, copy, duplicate, group or delete this node.' }],
   ['.port[data-dir="out"], .gport[data-dir="out"]', (el) => ({ title: named('Output', el), text: 'Drag from here to another node’s input.', tip: 'Let go on empty board to add a node that fits.' })],
   ['.port[data-dir="in"], .gport[data-dir="in"]', (el) => ({ title: named('Input', el), text: `Drop a string here from another node’s output.${el.classList.contains('multi') ? ' It takes several.' : ''}`, tip: 'Select several nodes and drag one string: they all connect.' })],
@@ -53,12 +53,12 @@ const HINTS = [
   ['.gen-btn', { title: 'Run', text: 'Runs this node. What it makes is kept: a new run never overwrites the last one.', tip: 'While it is running, the same button stops it.' }],
   ['.disclosure.history-disc', { title: 'History', text: 'Earlier runs of this node. Restore one to make it the current result again.' }],
   ['.disclosure', { title: 'Advanced', text: 'Less common settings this model offers.' }],
-  ['.ref-chip', { title: 'Connected image', text: 'Its number is how the prompt refers to it (@image 2). Drag to reorder; × disconnects it.' }],
+  ['.ref-chip', { title: 'Connected image', text: 'The prompt refers to it by its number (@image 2) or by its name. Click to mention it, right-click to rename it. Drag to reorder; × disconnects it.' }],
   ['.results .thumb', { title: 'Result', text: 'Click to enlarge. The outlined one is what feeds the next node.' }],
   ['.batch-fan', { title: 'One node per prompt', text: 'Adds an Image or Video node for each prompt in the list.', tip: 'Or connect All prompts to a single node to run them together.' }],
   ['.cmb-sep', { title: 'Between each', text: 'What goes between the pieces when they are joined.', tip: 'A comma suits keyword lists; a blank line suits paragraphs.' }],
   ['.cmb-grip', { title: 'Order', text: 'Drag to change the order the pieces are joined in.' }],
-  ['.media-caption', { title: 'Caption', text: 'A note under the picture, for you. It is not sent to a model.' }],
+  ['.info-caption', { title: 'Caption', text: 'A note about the picture, for you. It is not sent to a model.' }],
   ['.group-name', { title: 'Group name', text: 'Double-click to rename.' }],
   ['.swatches', { title: 'Colour', text: 'The colour of this group’s panel and tab.' }],
   // settings

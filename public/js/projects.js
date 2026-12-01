@@ -4,6 +4,7 @@ import { applyView, fitToView } from './canvas.js';
 import { mountAll } from './nodes.js';
 import { api } from './api.js';
 import { askSave } from './dialog.js';
+import { isRunning, resumeAll } from './run.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -123,29 +124,41 @@ export function saveCurrent() {
   if (!state.project) return promptSaveAs();
   return withBusy(async () => {
     await uploadsDone();
+    const live = running();
     const r = await api.projectSave({ id: state.project.id, name: state.name, board: exportBoard() });
-    adopt(r, 'Saved.');
+    adopt(r, 'Saved.', { live });
   });
 }
 export function saveAs(name) {
   return withBusy(async () => {
     state.name = name; $('#board-name').textContent = name;
     await uploadsDone();
+    const live = running();
     const r = await api.projectSave({ name, board: exportBoard() });
-    adopt(r, `Saved to "${r.name}".`);
+    adopt(r, `Saved to "${r.name}".`, { live });
   });
 }
+// The nodes with a run in flight right now.
+const running = () => Object.keys(state.nodes).filter((id) => isRunning(id));
 // Take the server's rewritten board (media now inside the project folder) and mark clean.
-function adopt(r, msg, { announce = true } = {}) {
+// A run in flight is written into the node it was started on. The board that comes back from a save is a copy made
+// when the save began, with new nodes in place of every old one, so a node that was generating used to be swapped for
+// a copy that looked idle while its job carried on unseen: the result never showed, and pressing Generate again paid
+// for it twice. Now a node that is running (or was when the save began, `live`) is kept as it is, run and all, and
+// anything else left with a job still open is picked up again.
+function adopt(r, msg, { announce = true, live = [] } = {}) {
   const view = { ...state.view };
+  const keep = [...new Set([...live, ...running()])].map((id) => state.nodes[id]).filter(Boolean);
   bus.emit('history:adopting'); // the same board coming back: undo carries on across a save
   applyBoard({ ...r.board, view, name: r.name });
+  for (const n of keep) if (state.nodes[n.id]) state.nodes[n.id] = n;
   state.project = { id: r.id, path: r.path, name: r.name, savedAt: r.savedAt };
   mountAll(); bus.emit('groups:render'); bus.emit('models');
   state.project.savedHash = boardHash(); state.dirty = false;
   save(true); bus.emit('project');
   if (msg) toast(msg, 'ok');
   refresh();
+  resumeAll(); // a job that is still open on a node nobody is watching gets watched again
   if (announce) bus.emit('project:saved', r.id);
 }
 
@@ -161,7 +174,8 @@ export async function exclusive(fn) {
 export async function saveQuietly() {
   if (!state.project) return;
   await uploadsDone();
-  adopt(await api.projectSave({ id: state.project.id, name: state.name, board: exportBoard() }), null, { announce: false });
+  const live = running();
+  adopt(await api.projectSave({ id: state.project.id, name: state.name, board: exportBoard() }), null, { announce: false, live });
 }
 // The open project's board was changed on disk by a clean-up: show that version.
 export function adoptBoard(board) {

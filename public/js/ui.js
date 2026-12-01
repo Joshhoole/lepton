@@ -1,5 +1,5 @@
 // Chrome: dock, quick add, context menus, lightbox, settings, toasts, status pill, shortcuts.
-import { state, bus, addNode, removeNodes, removeEdge, select, clearSelection, save, exportBoard, applyBoard, isGen, isLLM, isRunnable, uid, addEdge, getPorts } from './state.js';
+import { state, bus, addNode, removeNodes, removeEdge, select, clearSelection, save, exportBoard, applyBoard, isGen, isLLM, isRunnable, uid, addEdge, getPorts, nameOf, renameNode } from './state.js';
 import { applyView, zoomTo, zoomAt, fitToView, viewportCenterWorld, screenToWorld, isTyping, nodeEl, renderEdges, isMediaFile } from './canvas.js';
 import { mountAll, ICONS, completed, refreshMedia } from './nodes.js';
 import { runNode, stopNode, isRunning, canStop } from './run.js';
@@ -125,7 +125,7 @@ function renderProviders() {
 async function syncModels(msg = true) {
   try {
     const m = await loadModels(true);
-    bus.emit('models');
+    bus.emit('models'); bus.emit('costs:forget');
     if (msg) toast(`${m.length} models available.`, 'ok');
   } catch (e) {
     if (e.code === 'NO_API_KEY') { clearModels(); bus.emit('models'); }
@@ -741,18 +741,116 @@ function renderLb() {
     box.append(name, el); lbStage.appendChild(box);
   } else el = Object.assign(document.createElement('img'), { src: it.url, draggable: false });
   if (it.kind !== 'audio') lbStage.appendChild(el);
-  const meta = [];
-  if (items.length > 1) meta.push(`${index + 1} of ${items.length}`);
-  if (it.model) meta.push(modelName(it.model));
-  if (it.name && !it.model) meta.push(it.name);
-  if (it.kind === 'video') el.addEventListener('loadedmetadata', () => { lbMeta.textContent = [...meta, `${el.videoWidth}×${el.videoHeight}`, `${Math.round(el.duration * 10) / 10}s`].join('  ·  '); });
-  else el.addEventListener('load', () => { lbMeta.textContent = [...meta, `${el.naturalWidth}×${el.naturalHeight}`].join('  ·  '); });
-  lbMeta.textContent = meta.join('  ·  ');
+  // Which one of several is showing stays under the picture. Everything else about it is in the panel (renderInfo).
+  lbMeta.textContent = items.length > 1 ? `${index + 1} of ${items.length}` : '';
+  renderInfo(it, el);
   $('#lb-prev').hidden = items.length < 2; $('#lb-next').hidden = items.length < 2;
   $('#lb-markup').hidden = it.kind === 'video' || it.kind === 'audio';
   $('#lb-crop').hidden = it.kind === 'video' || it.kind === 'audio';
 }
-function closeLb() { lb.hidden = true; lbStage.innerHTML = ''; lbState = null; }
+function closeLb() { lb.hidden = true; lbStage.innerHTML = ''; lbPanel.innerHTML = ''; lbState = null; infoSeq++; }
+
+// About this picture: its name, file, size and shape, and for a generated one the model, the date and the prompt.
+// It is the panel at the top right, shown and hidden with the i button (or the I key); the choice is remembered.
+const lbPanel = $('#lb-panel'), lbInfoBtn = $('#lb-info');
+const LB_INFO = 'lepton.viewer.info';
+let lbInfo = true;
+try { lbInfo = localStorage.getItem(LB_INFO) !== '0'; } catch { /* private window: the choice lasts for this visit */ }
+function showLbInfo(on) {
+  lbInfo = on; lb.classList.toggle('info-on', on); lbInfoBtn.classList.toggle('on', on); lbPanel.hidden = !on;
+  try { localStorage.setItem(LB_INFO, on ? '1' : '0'); } catch { /* as above */ }
+}
+showLbInfo(lbInfo);
+lbInfoBtn.addEventListener('click', () => showLbInfo(!lbInfo));
+const SHAPES = [[1, 1], [16, 9], [9, 16], [4, 3], [3, 4], [3, 2], [2, 3], [5, 4], [4, 5], [21, 9], [9, 21], [2, 1], [1, 2], [7, 5], [5, 7]];
+function shapeOf(w, h) {
+  const near = SHAPES.find(([a, b]) => Math.abs(w / h - a / b) / (a / b) < 0.012);
+  if (near) return `${near[0]}:${near[1]}`;
+  return w >= h ? `${Math.round((w / h) * 100) / 100}:1` : `1:${Math.round((h / w) * 100) / 100}`;
+}
+const fmtBytes = (n) => (n >= 1048576 ? `${Math.round(n / 104857.6) / 10} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const fileOf = (url) => { try { return decodeURIComponent(new URL(url, location.href).pathname.split('/').pop() || ''); } catch { return ''; } };
+const typeOf = (url) => { const m = /\.([a-z0-9]{2,5})$/i.exec(fileOf(url)); const t = m ? m[1].toUpperCase() : ''; return t === 'JPEG' ? 'JPG' : t; };
+// How big the file is, asked of this app's own server only: the first byte is requested and the answer says the rest.
+async function bytesOf(url) {
+  let own = false; try { own = new URL(url, location.href).origin === location.origin; } catch { /* not an address */ }
+  if (!own) return 0;
+  const stop = new AbortController();
+  try {
+    const r = await fetch(url, { headers: { Range: 'bytes=0-0' }, signal: stop.signal });
+    const range = r.headers.get('content-range'); const n = Number(range ? range.split('/')[1] : r.headers.get('content-length'));
+    stop.abort(); return n > 0 ? n : 0;
+  } catch { return 0; }
+}
+let infoSeq = 0;
+function renderInfo(it, media) {
+  const seq = ++infoSeq;
+  const src = state.nodes[lbState.source];
+  const own = !!src && src.type === 'media' && src.data.url === it.url; // this Media node's own picture: its name and caption can be changed here
+  // A generated picture's prompt, model and date are in the run that made it (run.js keeps them with the node).
+  const run = src && Array.isArray(src.data.history) ? src.data.history.find((r) => (r.results || []).some((x) => (it.jobId && x.jobId === it.jobId) || x.url === it.url)) : null;
+  const model = it.model || run?.model || (own ? src.data.model : '') || '';
+  const prompt = String(it.prompt || run?.prompt || '').trim();
+  const facts = { w: 0, h: 0, dur: 0, bytes: 0 };
+  const file = it.kind === 'audio' || !it.name || it.model ? fileOf(it.url) : it.name;
+  const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  const row = (k, v) => { const r = mk('div', 'info-row'); const b = mk('b', '', v); b.title = v; r.append(mk('span', '', k), b); return r; };
+
+  lbPanel.innerHTML = '';
+  const head = mk('div', 'info-name');
+  const showName = () => {
+    head.innerHTML = '';
+    const b = mk('b', '', src ? nameOf(src) : (it.name || 'Picture')); b.title = b.textContent; head.appendChild(b);
+    if (!own) return;
+    const edit = mk('button'); edit.title = 'Rename'; edit.innerHTML = ICONS.pen; head.appendChild(edit);
+    edit.addEventListener('click', () => {
+      head.innerHTML = '';
+      const input = mk('input', 'text-input'); input.type = 'text'; input.spellcheck = false; input.maxLength = 120; input.value = nameOf(src);
+      let keep = true;
+      input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); input.blur(); } else if (e.key === 'Escape') { e.preventDefault(); keep = false; input.blur(); } });
+      input.addEventListener('blur', () => { if (keep && state.nodes[src.id]) { bus.emit('history:user'); renameNode(src.id, input.value); } if (seq === infoSeq) showName(); });
+      head.appendChild(input); input.focus(); input.select();
+    });
+  };
+  showName();
+  const fileLine = mk('div', 'info-file', file); fileLine.title = file;
+  const rows = mk('div');
+  const fill = () => {
+    if (seq !== infoSeq) return;
+    rows.innerHTML = '';
+    if (facts.w && facts.h) rows.append(row('Size', `${facts.w} × ${facts.h}`), row('Shape', shapeOf(facts.w, facts.h)));
+    if (facts.dur) rows.append(row('Length', `${Math.round(facts.dur * 10) / 10}s`));
+    const kind = [typeOf(it.url), facts.bytes ? fmtBytes(facts.bytes) : ''].filter(Boolean).join(' · ');
+    if (kind) rows.append(row('File', kind));
+    if (model) rows.append(row('Made with', modelName(model)));
+    if (run?.at) rows.append(row('Made', new Date(run.at).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })));
+  };
+  lbPanel.append(head, fileLine, rows);
+  if (file === (src ? nameOf(src) : it.name) || !file) fileLine.hidden = true;
+  fill();
+  if (it.kind === 'video') media.addEventListener('loadedmetadata', () => { facts.w = media.videoWidth; facts.h = media.videoHeight; facts.dur = isFinite(media.duration) ? media.duration : 0; fill(); });
+  else if (it.kind === 'audio') media.addEventListener('loadedmetadata', () => { facts.dur = isFinite(media.duration) ? media.duration : 0; fill(); });
+  else media.addEventListener('load', () => { facts.w = media.naturalWidth; facts.h = media.naturalHeight; fill(); });
+  bytesOf(it.url).then((n) => { facts.bytes = n; fill(); });
+
+  if (prompt) {
+    const block = mk('div', 'info-block'), k = mk('div', 'info-k');
+    const copy = mk('button'); copy.innerHTML = `${ICONS.copy} Copy`; copy.title = 'Copy the prompt';
+    copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(prompt); toast('Prompt copied.', 'ok'); } catch { toast('The prompt could not be copied.', 'err'); } });
+    k.append(mk('span', '', 'Prompt'), copy);
+    block.append(k, mk('p', 'info-prompt', prompt));
+    lbPanel.appendChild(block);
+  }
+  if (own) {
+    const block = mk('div', 'info-block'), k = mk('div', 'info-k');
+    k.appendChild(mk('span', '', 'Caption'));
+    const cap = mk('input', 'text-input info-caption'); cap.type = 'text'; cap.placeholder = 'Add a caption…'; cap.spellcheck = false; cap.maxLength = 200; cap.value = src.data.caption || '';
+    cap.addEventListener('input', () => { if (state.nodes[src.id]) { src.data.caption = cap.value; save(); } });
+    cap.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); cap.blur(); } });
+    block.append(k, cap);
+    lbPanel.appendChild(block);
+  }
+}
 $('#lb-close').addEventListener('click', closeLb);
 lb.querySelector('.lightbox-backdrop').addEventListener('click', closeLb);
 lbStage.addEventListener('click', (e) => { if (e.target === lbStage) closeLb(); });
@@ -849,8 +947,10 @@ window.addEventListener('keydown', (e) => {
   if (meta && e.key.toLowerCase() === 'o') { e.preventDefault(); toggleProjectsPanel(); return; }
   if (e.key === 'Escape') { if (!guide.hidden) guide.hidden = true; else if (!lb.hidden) closeLb(); else if (!$('#storage').hidden) { if (!$('#storage').classList.contains('busy')) $('#storage').hidden = true; } else if (!settings.hidden) settings.hidden = true; else if (!qa.hidden) closeQuickAdd(); else if (!$('#skills-panel').hidden) toggleSkillsPanel(false); else if (!$('#projects-panel').hidden) toggleProjectsPanel(false); else clearSelection(); return; }
   if (!lb.hidden && lbState) {
+    if (typing) return; // a name or a caption is being typed in the panel
     if (e.key === 'ArrowLeft') $('#lb-prev').click();
     if (e.key === 'ArrowRight') $('#lb-next').click();
+    if (!meta && !e.altKey && e.key.toLowerCase() === 'i') showLbInfo(!lbInfo);
     return;
   }
   if (typing) return;

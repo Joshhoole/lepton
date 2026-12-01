@@ -245,6 +245,10 @@ vp.addEventListener('pointerdown', (ev) => {
   }
 
   if (nodeElm && ev.button === 0 && !spaceDown) {
+    // A picture node is dragged by its picture (nodes.js, BARE). Let go without moving and the picture is told it was
+    // picked, which is its click. The small tiles of a strip, the player and the buttons on a picture stay controls.
+    const pic = target.closest('.media-frame, .preview-item');
+    if (pic && !pic.closest('.preview-strip') && !target.closest('button, input, audio, select, textarea, [contenteditable]')) return startDrag(ev, nodeElm, pic);
     if (target.closest(INTERACTIVE)) {
       // Clicking a control still selects the node, without starting a drag.
       const id = nodeElm.dataset.id;
@@ -266,7 +270,7 @@ function startPan(ev) {
   ev.preventDefault();
 }
 
-function startDrag(ev, nodeElm) {
+function startDrag(ev, nodeElm, pic = null) {
   const id = nodeElm.dataset.id;
   if (!state.sel.has(id)) select([id], ev.shiftKey);
   else if (ev.shiftKey) { state.sel.delete(id); bus.emit('selection'); return; }
@@ -275,7 +279,7 @@ function startDrag(ev, nodeElm) {
   const ids = [...state.sel];
   // Holding ⌘ or ⌥ drags a copy away and leaves the original where it is (Ctrl on Windows and Linux).
   const dup = ev.altKey || ev.metaKey || (ev.ctrlKey && !IS_MAC);
-  start = { x: ev.clientX, y: ev.clientY, ids, orig: ids.map((i) => ({ x: state.nodes[i].x, y: state.nodes[i].y })), moved: false, dup, anchor: ids.indexOf(id), link: !ev.shiftKey && !dup && ev.target.closest ? ev.target.closest('a.text-link') : null };
+  start = { x: ev.clientX, y: ev.clientY, ids, orig: ids.map((i) => ({ x: state.nodes[i].x, y: state.nodes[i].y })), moved: false, dup, anchor: ids.indexOf(id), link: !ev.shiftKey && !dup && ev.target.closest ? ev.target.closest('a.text-link') : null, pic: !ev.shiftKey && !dup ? pic : null };
   vp.setPointerCapture(ev.pointerId);
   ev.preventDefault();
 }
@@ -566,6 +570,7 @@ function endInteraction(ev) {
     if (!start.moved && start.fromGroup && state.groups[start.groupId]?.collapsed && !ev.target.closest('.group-bar')) setCollapsed(start.groupId, false);
     if (start.moved) save();
     if (!start.moved && start.link && start.link.isConnected) bus.emit('link:click', start.link.href);
+    if (!start.moved && start.pic && start.pic.isConnected) start.pic.dispatchEvent(new CustomEvent('pick'));
     vp.classList.remove('duplicating');
   } else if (mode === 'resize') {
     nodeEl(start.id)?.classList.remove('dragging', 'at-min');

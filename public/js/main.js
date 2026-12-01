@@ -14,6 +14,7 @@ import './crop.js';
 import './tools.js';
 import './editor.js';
 import './tips.js';
+import './spend.js';
 
 function seedStarterBoard() {
   const p = addNode('prompt', 80, 200, { text: 'A quiet coastal town at blue hour, wet cobblestones reflecting warm shop windows, soft mist, cinematic 35mm still.' });

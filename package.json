@@ -1,6 +1,6 @@
 {
   "name": "lepton",
-  "version": "0.6.1",
+  "version": "0.6.3",
   "private": true,
   "description": "Lepton: a local node-based canvas for AI image, video and text generation with your own API keys.",
   "scripts": {

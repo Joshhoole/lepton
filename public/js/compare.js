@@ -1,5 +1,5 @@
 // Compare node: two images or videos, A and B, under a slider, side by side, overlaid, or as a difference.
-import { state, bus, incoming, outgoing, save, isGen, NODE_TYPES } from './state.js';
+import { state, bus, incoming, outgoing, save, isGen, nameOf } from './state.js';
 import { nodeEl, renderEdges } from './canvas.js';
 
 const MODES = [['slider', 'Slider'], ['side', 'Side by side'], ['overlay', 'Overlay'], ['diff', 'Difference']];
@@ -19,8 +19,8 @@ const fmt = (s) => (isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s %
 function sourceOf(node, port) {
   const e = incoming(node.id, port)[0]; const src = e && state.nodes[e.from];
   if (!src) return null;
-  const title = src.data.title || NODE_TYPES[src.type].title;
-  if (src.type === 'media') return { url: src.data.url, kind: src.data.kind || 'image', name: src.data.name || title, src: src.id };
+  const title = nameOf(src);
+  if (src.type === 'media') return { url: src.data.url, kind: src.data.kind || 'image', name: title, src: src.id };
   if (isGen(src)) {
     const res = src.data.results || [];
     const sel = res[src.data.selected]?.status === 'completed' ? res[src.data.selected] : res.find((r) => r.status === 'completed' && r.url);

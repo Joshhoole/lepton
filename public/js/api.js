@@ -10,7 +10,10 @@ async function req(method, path, body, raw) {
   let data = null;
   try { data = await r.json(); } catch { /* ignore */ }
   if (!r.ok) {
-    const e = new Error((data && data.error) || `${r.status} ${r.statusText}`);
+    // The page is read fresh from disk on every reload, but the server keeps running the code it started with. After
+    // an update the page can ask for something the running server has never heard of.
+    const stale = r.status === 404 && data && data.error === 'Unknown endpoint';
+    const e = new Error(stale ? 'Lepton needs restarting: it was updated while it was running, and this needs the new version. Quit Lepton and open it again.' : (data && data.error) || `${r.status} ${r.statusText}`);
     e.code = data && data.code; e.status = r.status;
     throw e;
   }
@@ -27,6 +30,9 @@ export const api = {
   saveKey: (provider, fields) => req('POST', '/api/providers/key', { provider, fields }),
   removeKey: (provider) => req('DELETE', '/api/providers/key', { provider }),
   complete: (job_type, body) => req('POST', '/api/complete', { job_type, ...body }),
+  estimate: (items) => req('POST', '/api/estimate', { items }),
+  spend: () => req('GET', '/api/spend'),
+  spendClear: () => req('POST', '/api/spend/clear', {}),
   skills: () => req('GET', '/api/skills'),
   skillRead: (id) => req('GET', `/api/skills/read?id=${encodeURIComponent(id)}`),
   skillInstall: (files, replace = true) => req('POST', '/api/skills/install', { files, replace }),

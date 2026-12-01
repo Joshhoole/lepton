@@ -220,6 +220,10 @@
     <button class="lightbox-close" id="lb-close" title="Close (Esc)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
     </button>
+    <button class="lightbox-info-btn" id="lb-info" title="About this picture (I)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="0.6" fill="currentColor"/></svg>
+    </button>
+    <aside class="lightbox-info" id="lb-panel" hidden></aside>
     <button class="lightbox-nav prev" id="lb-prev" title="Previous (←)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
     </button>
@@ -273,6 +277,11 @@
         <p class="hint" style="margin:0 0 12px">Add a key for each service you want to use. Keys are saved only in a file next to the app on this computer; the local server uses them to talk to each provider directly.</p>
         <div id="providers" class="providers"></div>
         <div class="row-btns"><button class="btn" id="btn-refresh-models">Refresh models</button></div>
+      </section>
+
+      <section>
+        <h3>Spending</h3>
+        <div id="spend" class="spend"></div>
       </section>
 
       <section>

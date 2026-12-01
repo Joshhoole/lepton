@@ -28,6 +28,15 @@ computer. Named after the elementary particle.
 Lepton runs on your own computer and opens in your browser. The only requirement is **Node.js 18 or newer**; there is
 nothing else to install and no account to create. Pick whichever of the three routes below suits you.
 
+**Get the folder.** Download the zip and unzip it, or clone it with Git:
+
+```bash
+git clone https://github.com/Joshhoole/lepton.git
+```
+
+A cloned copy updates in place: quit Lepton, run `git pull` in the folder and start it again. Your keys, your
+settings and the `uploads` folder are left alone, and there is nothing to copy across.
+
 ### Route 1 · In the terminal
 
 1. **Install Node.js** (once) from https://nodejs.org — the "LTS" download.
@@ -121,7 +130,7 @@ that a newer one of the same family and task has replaced; untick it to see ever
 | Audio | Speech from text, through ElevenLabs on Kie.ai. Pick a model, a voice (the ▶ beside the list plays a sample), and set stability, similarity, style and speed. Inputs: text, typed or from a Prompt, LLM or Prompt batch (one clip per prompt). Output: audio, which connects to Preview, an LLM, or a Video model that takes audio. See Audio below. |
 | LLM | Give it an instruction and connect any mix of prompt text, images, video or audio. The model's text output feeds the next node's prompt, so it can describe a frame, rewrite a brief into a Seedance prompt, or plan a shot from a reference clip. |
 | Prompt batch | Feed it an LLM (or Prompt) node whose text contains several prompts. It splits them (numbered lists, headings, bullets, blank lines or a custom separator). Connect its "All prompts" header port to one Image or Video node and that node generates every prompt at once with the same settings, one result per prompt; a Preview shows them as tiles (click one to look closer). Each row also has its own output, a pop-out button that turns that prompt into its own Prompt node, and "Image per prompt" / "Video per prompt" still create one generator per prompt. |
-| Preview | Shows every result of the connected node. Click to enlarge, import back to the board, or download. |
+| Preview | Shows every result of the connected node. Click to enlarge, import back to the board, or download. Like a Media node it has no panel: the picture is the node. |
 | Skill | An installed skill (a folder of knowledge) as a node. Connect its output to an LLM node's **Skills** input and the model works with that knowledge. See Skills below. |
 | Combine | Several texts in, one text out (`J`, quick add, the right-click menu, or drag a text strand onto empty canvas). Connect Prompt nodes, LLM outputs, a Prompt batch or a Link out's text; they are joined in the order listed, exactly as written, with no model involved. Drag a piece by its grip to change the order, × to disconnect it. "Between each" sets what separates them: a blank line, a new line, a space, a comma, nothing, or your own text (`\n` for a new line). The node shows the joined text, follows its sources as they change, and its output goes anywhere a prompt can. A batch's "All prompts" comes in as one piece per prompt. |
 | Link in / Link out | A connection without a strand. Plug references into a **Link in** and name it; a **Link out** anywhere else on the board stands for them. See [Links](#links). |
@@ -148,6 +157,19 @@ rewritten so they keep pointing at the same images; a tag whose image is gone be
 a message, before anything is sent, if a prompt mentions an image that is not connected. When sent, tags are phrased
 for the model: `@Image 1` for Higgsfield video models, plain "image 1" for image models, and for Gemini, GPT and
 Claude text models each attachment is labelled "Image 1:", "Image 2:" so the reference is unambiguous.
+
+**Mentions by name (`@exterior castle gate`).** An image can also be mentioned by its name, which keeps a long
+prompt readable. A Media node goes by the name of its file (without the extension) until you give it another; an
+Image, Video or Audio node can be mentioned by name once it has been renamed. In the `@` list, type part of the name
+and press `Enter` to write it by name, or type "image" or a number to write it by number; `Tab` writes the highlighted
+entry the other way. Something you named yourself is offered by its name first. On the strip, a click mentions the
+image, `⌥`-click mentions it the other way, and a right-click offers both, plus **Rename…**, which names the image
+there and then without going to find its node. Renaming rewrites the mentions that used the old name, and one undo
+puts the name and the prompts back together. A mention by name stays as written if its image is unplugged (it turns
+red, and Generate says which name is not connected), and becomes `@image ?` if the node is deleted. If two connected
+images share a name, Generate asks you to rename one or use a number. The model is told the number either way
+("image 2"), so a name never changes what is sent. Names that read as a tag ("image 2", "start frame") cannot be
+used as mentions.
 
 Aspect ratio defaults to **Auto** on Image and Video nodes. The prompt comes first: if it states a ratio ("9:16",
 "1920x1080") or a plain shape word (portrait, vertical, landscape, square, widescreen, ultrawide), that is used, snapped
@@ -253,7 +275,7 @@ each, shared by every project and untouched by app updates.
 - **Snap to grid.** The magnet beside the zoom buttons (or `⇧G`) turns it on and off. While it is on, a dragged node lands on the board's 24 px grid (the grid the dots are drawn on at 100%), and the arrow keys move by one grid square (`⇧` + arrow by four). The setting belongs to the browser, not the board, so it stays as you left it. Nodes are only moved onto the grid when you drag or nudge them.
 - Arrow keys nudge the selection by 10 px, `⇧` + arrow by 50 px.
 - **Undo anything.** `⌘Z` puts back the last thing you did to the board and `⇧⌘Z` does it again, up to 100 steps: adding, deleting, moving and resizing nodes; text typed into any node, note or title; every setting inside a node (model, aspect, batch, sliders, separators, colours); renaming a node, a group or the board; connecting, disconnecting, cutting and reordering strands; grouping, ungrouping, folding, resizing, recolouring and reordering groups; pen drawings and erasing; cropping in place; clearing the board. A short message says what was undone. One action is one step: a drag or a slider pull is a single step, and typing is one step per pause. A deleted node comes back with its strands, its place in its group and its results. While the cursor is in a text box, `⌘Z` is the box's own undo, letter by letter; click away and it undoes the whole edit. What undo never touches is what a generation produced: results, history and run status stay as they are, so undoing an earlier move cannot take a picture away (a generation itself cannot be un-run). Deleting a result or a run, or making a past run current, are your actions and can be undone. Undo carries on across saving a project; opening another project or importing a board starts a fresh history.
-- Double-click a node's name ("Image", "Video", "LLM"…) to rename it, or choose Rename from its ⋯ menu. `Return` keeps the name, `Esc` puts the old one back, and an empty name returns to the node's kind. The new name is what `@` mentions and reference strips show.
+- Double-click a node's name ("Image", "Video", "LLM"…) to rename it, or choose Rename from its ⋯ menu. `Return` keeps the name, `Esc` puts the old one back, and an empty name returns to the node's kind. A Media node shows its file's name until it is given one, and goes back to it when the name is emptied. The name is what `@` mentions and reference strips show, and a prompt can use it: `@Castle`.
 - Media, Preview and Compare nodes can be scaled: drag any corner and the picture scales with the node. Double-click a corner to return to the default size. A node stops shrinking once its controls would no longer fit (its outline turns amber at that point), so nothing spills out of it.
 - Drag a node onto an existing connection to splice it in.
 - Select nodes and press `⌘G` to group them: a dim labelled panel wraps them and follows their bounds. Drag the panel to move the whole group, drag any corner of it to make it larger than its nodes (it cannot be made smaller than them; double-click a corner, or press Fit, to let it fit them again), double-click the label to rename, click the panel to pick one of eight muted colours, `⇧⌘G` or "Ungroup" to dissolve it (nodes are kept). Dropping a node inside a panel adds it to that group. Every group also has a **tab** in a column down the left edge of the board. Click a tab to glide the view to its group and select it. Drag a tab up or down to change the order: the other tabs slide out of its way, and the order is saved with the board (`⌥↑` / `⌥↓` move a focused tab by keyboard). A column with more tabs than the window has room for scrolls, also while a tab is dragged near its top or bottom. The Groups button in the dock (or `G`) hides the column and brings it back; that choice is kept per browser.
@@ -375,7 +397,36 @@ Things for staying organised. None of them is ever sent to a model.
   result as a new Media node beside the original, which you can connect to a model as a reference.
 - **Tidy up:** with two or more nodes selected, the bar at the top (and the right-click menu) straightens them into rows and
   columns. Nothing is reordered: each node keeps the place it already holds.
-- **Captions:** select a Media node and type under the picture.
+- **Captions:** click a Media node's picture to enlarge it and type in the Caption box of the panel at the top right.
+- **Picture nodes.** A Media or Preview node is the picture itself: no panel, a small name above it (dim until you
+  point at it; double-click to rename), and its connection dot on the picture's edge. Drag it by the picture or the
+  name, click the picture to enlarge it, and drag a corner to resize. A Preview with several results says how many
+  beside its name ("6 results", "3 of 6").
+- **About a picture.** The enlarged view has a panel at the top right with the picture's name, file, size in pixels,
+  shape (16:9), file type and size, and for a generated picture the model, the date and the prompt with a Copy
+  button. A Media node's name and caption can be changed there. The **i** button, or the I key, hides and shows it.
+
+## What a run costs
+
+Every node that spends money shows a figure at the top right: what its next run is expected to cost with the model and settings it has now. Change the size, the length, the sound switch or the number of results and the figure follows. Rest the pointer on it to see how it was worked out.
+
+| Service | Where the price comes from |
+|---|---|
+| Kie.ai | Its published price list (kie.ai/pricing), in credits and dollars. Read once a day; no key needed. |
+| Higgsfield | The price on each model's page, by size where the page lists sizes. |
+| fal.ai | fal's pricing service, asked with your key once a day. |
+| Anthropic, Google, OpenAI | Their published per-token, per-image and per-second prices. A copy ships with the app (`providers/prices-snapshot.json`) and a fresh one is read once a day. |
+
+How to read the figure:
+
+- `$0.18` the list gives one price for these settings.
+- `~$0.07` a guide: the provider bills by something that is only known afterwards (tokens, the length of a reply).
+- `$0.03–0.21` the price depends on a setting the node leaves to the model, such as quality on Auto.
+- `from $0.05` the page states only a starting price.
+- `$0.04/s` billed by the second of what you connect (an upscale, a lip sync).
+- No figure: the provider publishes no price for that model.
+
+**Settings → Spending** keeps the history: totals for today, the last seven days, this month and all time, this month by service and by model, and the recent runs. A run is added when it finishes; a failed run is not counted. Text models, and pictures made directly with Google and OpenAI, are recorded at what the provider reported for that run. Everything else is recorded at the estimate and marked `~`. The record is kept in `.cache/spend.json` on this computer. Your provider's own billing page is the final word.
 
 ## Stopping a run
 
@@ -407,8 +458,8 @@ results that finished while it was down (provider-side jobs) or already finished
 - Your projects folder — one folder per saved project (see Projects).
 - `uploads/` — a temporary folder: files you drop onto the board and new results wait here until a project is saved,
   plus small caches of the links providers were given for them (git-ignored). See Storage.
-- `.cache/` — model parameter tables, fal.ai model descriptions, the job registry, the list of files each browser's
-  board is using, temporary zips, and `thumbs/`, the small copies of pictures and still frames of videos that the
+- `.cache/` — model parameter tables, fal.ai model descriptions, the price lists, the spending record (`spend.json`),
+  the job registry, the list of files each browser's board is using, temporary zips, and `thumbs/`, the small copies of pictures and still frames of videos that the
   board shows (git-ignored, safe to delete; copies not shown for 60 days are removed on their own).
 - Browser local storage — the board itself and a cache of the model catalogue.
 
@@ -418,6 +469,7 @@ results that finished while it was down (provider-side jobs) or already finished
 server.js              zero-dependency local server: routes, job registry, projects, skills, zip download
 storage.js             storage housekeeping: sizes, clean-up, JPEG storage, archives, the 30-day trash
 thumbs.js              the cache of small picture copies and video still frames the board shows
+pricing.js             what runs cost: the estimate before a run and the spending record after
 providers/             one module per provider (anthropic, google, openai, higgsfield, kie, fal) plus common.js helpers
 public/index.html      app shell
 public/styles.css      theme
@@ -427,7 +479,8 @@ public/js/             state, canvas, nodes, groups, grouptabs (the group tabs),
                        mentions, compare, clipboard, skills, history, textbox,
                        dialog, download, split, models, run engine, UI,
                        snap (lining up and the grid),
-                       links (Link in and Link out), combine (join texts into one)
+                       links (Link in and Link out), combine (join texts into one),
+                       cost (the figure on a node), spend (Settings → Spending), tips (hints)
 public/catalog-api.json  fallback model catalogue
 Start Lepton.command   Mac launcher   ·   Start Lepton.bat   Windows launcher
 RELEASE-NOTES.md       what each version added

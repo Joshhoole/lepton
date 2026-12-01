@@ -1,39 +1,33 @@
-# Lepton 0.6.1
+# Lepton 0.6.3
 
 Lepton is a private, local node canvas for AI image, video and text generation. It runs on your own computer, opens in
 your browser, and talks to the providers with your own API keys. No account, no hosting, no telemetry.
 
-## New in 0.6.1
+## New in 0.6.3
 
-A large update: the board is much faster, and there is a lot more you can do on it.
+The cost of every run before you press the button, a spending history, and images you can call by name.
 
-- **Much faster on big boards.** The board shows small copies of pictures and still frames of videos until you look
-  closely, and far away nodes are drawn simply. On a 160-node board, panning went from 9 frames a second to 120.
-- **Undo anything.** `⌘Z` puts back whatever you last did: deleting, moving, typing, settings, connections, groups,
-  drawings. `⇧⌘Z` redoes it. Generated results are never rolled back.
-- **Notes, titles and a film layout.** Sticky notes with checkboxes, large titles with bold, lists and a highlighter,
-  and a one-click set of labelled sections. A web address in a note or a title is a clickable link.
-- **Canvas tools.** Scissors cut strands with a slash. A pen draws on the board, over the nodes too.
-- **Link in and Link out.** Gather references under a name in one place and use them anywhere else on the board without
-  a strand crossing it.
-- **Combine.** Join several prompts into one text, in the order you choose.
-- **Audio node.** Speech through Kie.ai in Gemini or ElevenLabs voices: one voice or a conversation in one take,
-  acted sounds like a laugh or a whisper, and voice isolation for cleaning up a recording.
-- **Crop and draw on images.** Crop any picture on the board, or mark it up with a pen and arrows, and use the result
-  as a reference.
-- **Lining things up.** Nodes pull into line with each other as you drag, a magnet button snaps them to a grid, and
-  Tidy up straightens a selection.
-- **Groups.** Every group has a tab down the left edge: click to go to it, drag to reorder. A group's panel can be
-  resized by its corners.
-- **Stop a run** while it is generating, a **large editor** for any text box, **captions** on Media nodes, and a
-  rebuilt quick add (`⇧A`).
-- **Storage.** A Storage sheet shows what each project takes on disk and clears what is no longer used; saved projects
-  keep one copy of each file, and results are stored as JPEG by default.
-- **Hints.** Rest the pointer on any button or setting and a card says what it does, with a tip where one helps.
-  Settings → Hints turns them off.
-- **A safer local server.** It answers only its own page on your computer, so another website open in the same
-  browser cannot start generations or change settings, and one bad request can no longer stop it.
-- Seedance 2.5 on Kie.ai goes to 30 seconds. Double-click to edit works on names, titles, notes and group labels.
+- **What a run costs.** Every node that spends money shows a figure at its top right: what the next run is expected
+  to cost with the model and settings chosen. It follows the size, the length, sound, the number of results and what
+  is connected. Rest the pointer on it for the working and the rate. Prices are each provider's own published ones,
+  read fresh once a day, for Kie.ai, Higgsfield, fal.ai, Anthropic, Google and OpenAI.
+- **Spending history.** Settings → Spending adds up what has been spent: today, the last seven days, this month and
+  all time, split by service and by model, with the recent runs listed.
+- **Mention an image by its name.** A prompt can say `@exterior castle gate` as well as `@image 1`. A Media node goes
+  by its file's name until you rename it; rename from the reference strip or the node, and every mention follows.
+- **Picture nodes are the picture.** Media and Preview nodes no longer sit in a panel: the picture fills the node,
+  with its name as a small label above. Press and move to drag, press and let go to enlarge.
+- **About this picture.** The enlarged view has a panel with the name, size, shape and file type, and for a generated
+  picture the model, the date and the prompt with a Copy button. `I` shows and hides it.
+- **Kie.ai models offer exactly what Kie takes.** Choices, limits, defaults and required inputs are read from each
+  model's own description, so Kling 4.0 runs to 30 seconds at 720p or 1080p, Kling runs are accepted again, and a
+  missing start image is said on the node before anything is sent.
+- **Prompt length on Kie.ai models.** The node counts against each model's own limit as you write and says by how
+  much a prompt is over.
+- **Saving keeps running nodes running.** A node that is generating while a project is saved carries on and delivers
+  its result.
+- Renaming a node to the name it already had no longer adds an undo step, and a page that is newer than the running
+  server says that Lepton needs restarting.
 
 The changelog has every change in full.
 
@@ -46,8 +40,8 @@ how to do it with an AI assistant.
 ## Everything in the app
 
 ### The canvas
-- Prompt, Image, Video, Audio, LLM, Prompt batch, Combine, Preview, Compare, Media, Link and Skill nodes, wired by
-  dragging between ports. Notes and titles for keeping a plan on the same board.
+- Prompt, Image, Video, Audio, LLM, Prompt batch, Combine, Preview, Compare, Media, Link and Skill nodes,
+  wired by dragging between ports. Notes and titles for keeping a plan on the same board.
 - Drop a connection on empty canvas to create a matching node; drop a node onto a connection to splice it in.
 - Select several nodes and drag one strand: every selected node connects at once.
 - Groups with labels and muted colours, a tab for each group down the left edge that glides to it, panels you can
@@ -65,7 +59,8 @@ how to do it with an AI assistant.
 - Model lists come live from each provider, so new models appear as soon as they are published. One entry per model;
   input modes (text, image, reference) are chosen automatically from what you connect.
 - Controls are built from each model's own parameter list: aspect ratio, resolution, quality, duration, sound, batch
-  size and the model's extras under Advanced. Credit cost per run is shown on the button when the catalogue states it.
+  size and the model's extras under Advanced.
+- What the next run is expected to cost is shown on the node, and Settings → Spending keeps the history.
 - Keys are checked before they are saved, stored only on your machine, and never written into boards or projects.
 
 ### Generation that doesn't lose work
@@ -74,8 +69,8 @@ how to do it with an AI assistant.
 - Generation history on every Image and Video node: past runs are kept, restorable and deletable, and the active run
   is what feeds the next node.
 - Auto aspect ratio: a ratio or shape word in the prompt wins, otherwise a connected image sets the shape.
-- Mentions: type `@` in a prompt to refer to a connected image (`@image 2`), with a numbered thumbnail strip on the
-  node; tags follow their image when you rewire, and a run stops early if a mention points at nothing.
+- Mentions: type `@` in a prompt to refer to a connected image by number (`@image 2`) or by its name, with a
+  numbered thumbnail strip on the node; tags follow their image when you rewire, and a run stops early if a mention points at nothing.
 
 ### Text and knowledge
 - LLM nodes take a system prompt, an instruction and any mix of text, images, video and audio, and feed their output
@@ -94,6 +89,8 @@ how to do it with an AI assistant.
 
 ## Version history
 
+- 0.6.3 — The cost of a run on every node and a spending history, images mentioned by name,
+  picture nodes without a panel, an info panel in the enlarged view, Kie.ai models read from their own descriptions.
 - 0.6.1 — A much faster board, undo for everything, notes and titles, scissors and pen, Link in / Link out, Combine,
   the Audio node, crop and draw on images, snapping and Tidy up, group tabs, stop a run, the large editor, Storage.
 - 0.6.0 — Audio references, one node for a whole prompt batch, peek cards, reorderable references, show in

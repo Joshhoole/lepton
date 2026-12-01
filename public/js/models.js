@@ -49,7 +49,7 @@ export const valueLabel = (v) => (v in VALUE_LABELS ? VALUE_LABELS[v] : String(v
 // ---------- live catalogue ----------
 let modelList = [];
 const schemas = new Map();
-const LS_MODELS = 'lepton.models.v1', LS_SCHEMAS = 'lepton.schemas.v5'; // v5: Seedance on Kie has its real lengths (2.5 goes to 30 seconds)
+const LS_MODELS = 'lepton.models.v1', LS_SCHEMAS = 'lepton.schemas.v7'; // v7: Kie's models say how long a prompt they take (Seedream 5 Pro and 5.5: 5,000 characters)
 try { for (const k of ['lepton.schemas.v1', 'lepton.schemas.v2', 'lepton.schemas.v3', 'lepton.schemas.v4']) localStorage.removeItem(k); } catch { /* ignore */ }
 
 try { const m = JSON.parse(localStorage.getItem(LS_MODELS) || 'null'); if (Array.isArray(m)) modelList = m; } catch { /* ignore */ }
@@ -118,13 +118,17 @@ export function portsFromSchema(kind, schema) {
   return { refs: has('image'), start: has('start_image'), end: has('end_image'), vrefs: has('video'), arefs: has('audio') };
 }
 
-// The "sound" toggle maps to whichever param the model exposes.
+// The "sound" toggle maps to whichever param the model exposes, in the form that model takes it: most want true or
+// false, and a few (Kling on Higgsfield) want the words "on" and "off". Kling on Kie has the same "sound" name and wants
+// true or false, so the form is read from the param and not from its name.
 export function soundParam(schema) {
   if (schemaHas(schema, 'generate_audio')) return { key: 'generate_audio', on: true, off: false };
-  if (schemaHas(schema, 'sound')) return { key: 'sound', on: 'on', off: 'off' };
+  if (schemaHas(schema, 'sound')) { const words = !String(schemaParam(schema, 'sound').type).startsWith('boolean'); return { key: 'sound', on: words ? 'on' : true, off: words ? 'off' : false }; }
   if (schemaHas(schema, 'audio')) return { key: 'audio', on: true, off: false };
   return null;
 }
+// Whether a saved sound setting means "on", whichever form it was saved in.
+export const soundOn = (v) => v === true || v === 'on' || v === 'true';
 
 export function durationRange(jobType, param) {
   if (param && param.enum) return null;

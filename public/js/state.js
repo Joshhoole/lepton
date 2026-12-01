@@ -52,6 +52,23 @@ export const isAnnotation = (n) => !!n && (n.type === 'sticky' || n.type === 'he
 export const GEN_TYPES = new Set(['image', 'video', 'audio']);
 export const isGen = (n) => n && GEN_TYPES.has(n.type);
 export const isLLM = (n) => n && (n.type === 'llm' || n.type === 'template');
+
+// ---------- names ----------
+// What a node is called: the name it was given, otherwise (a Media node) its file's name without the extension,
+// otherwise its kind. It is what the node shows at its top, and what "@" mentions and lists go by.
+export const fileBase = (s) => String(s || '').replace(/\.[a-z0-9]{1,5}$/i, '').replace(/\s+/g, ' ').trim();
+export const givenName = (node) => { const t = String(node?.data?.title || '').replace(/\s+/g, ' ').trim(); return t && t !== NODE_TYPES[node.type]?.title ? t : ''; };
+export const nameOf = (node) => givenName(node) || (node.type === 'media' ? fileBase(node.data.name) : '') || NODE_TYPES[node.type]?.title || node.type;
+// Give a node a name. An empty one (or, on a Media node, the file's own name) takes the given name away again.
+export function renameNode(id, name) {
+  const node = state.nodes[id]; if (!node) return false;
+  const kind = NODE_TYPES[node.type]?.title || node.type;
+  let next = String(name || '').replace(/\s+/g, ' ').trim();
+  if (!next || (node.type === 'media' && next === fileBase(node.data.name))) next = kind;
+  if (next === (node.data.title || kind)) return false;
+  node.data.title = next; save(); bus.emit('node:renamed', { id });
+  return true;
+}
 // The model catalogue kind a node picks from.
 export const kindOf = (n) => (n.type === 'template' ? 'llm' : n.type);
 export const isRunnable = (n) => isGen(n) || isLLM(n);

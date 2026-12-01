@@ -22,7 +22,7 @@ import { isRunning } from './run.js';
 import { api } from './api.js';
 
 const LIMIT = 100;
-const RUN = ['status', 'error', 'results', 'history', 'selected', 'runMeta', 'pendingJob', 'autoRatio']; // written by runs
+const RUN = ['status', 'error', 'results', 'history', 'selected', 'runMeta', 'pendingJob', 'autoRatio', 'lastCost']; // written by runs
 const WORKED_OUT = ['schema', 'schemaPorts', 'pending']; // rebuilt from the model list or gone when an upload ends
 const SHARED = ['output'];                               // a run writes this, and you can edit it
 // Worked out from what is connected, and worked out again whenever that changes: never a step of its own. (A strand

@@ -138,7 +138,7 @@ async function fetchModelDocs(slug) {
     const have = new Set(params.map((x) => x.name));
     for (const x of paramsFromSample(parseSampleValues(html))) if (!have.has(x.name)) params.push(x);
     params = addSampleMedia(params, parseSampleInputs(html), slug);
-    if (params.length) { cache[slug] = { params, at: Date.now(), v: DOCS_VERSION }; writeDocsCache(); return params; }
+    if (params.length) { cache[slug] = { params, at: Date.now(), v: DOCS_VERSION, price: parsePrice(html), priceAt: Date.now() }; writeDocsCache(); return params; }
   } catch { /* offline or page changed */ }
   return cache[slug] ? cache[slug].params : null;
 }
@@ -362,8 +362,61 @@ async function cancel(key, id) {
   catch (e) { if (e.status === 400) return { cancelled: false, reason: 'Higgsfield has already started generating, and it does not stop a job once it has begun. The result will arrive as usual.' }; throw e; }
 }
 
+// ---------- what a run costs ----------
+// Each model's page states its price in dollars: a starting figure with its unit (a second of video, an image), and
+// for most video models a line of rates by size ("480p: $0.0804; 720p: $0.1735…"), sometimes one line for runs with a
+// video handed in and one for runs without. The page is the same one the settings are read from, kept for a few days.
+const PRICE_TTL = 3 * 24 * 3600 * 1000;
+function parsePrice(html) {
+  const p = /overview:\$R\[\d+\]=\{[^}]*?price:\$R\[\d+\]=\{amount:"([^"]+)",currency:"([^"]+)",unit:"([^"]+)"/.exec(html);
+  if (!p || !(Number(p[1]) > 0)) return null;
+  const n = /pricing_description:"((?:[^"\\]|\\.)*)"/.exec(html);
+  let note = ''; if (n) { try { note = JSON.parse(`"${n[1]}"`); } catch { note = n[1]; } }
+  return { amount: Number(p[1]), currency: p[2], unit: p[3], note };
+}
+async function pagePrice(slug) {
+  const cache = readDocsCache(); const c = cache[slug];
+  if (c && c.priceAt && Date.now() - c.priceAt < PRICE_TTL) return c.price || null;
+  try {
+    const r = await fetch(`https://open.higgsfield.ai/models/${slug}/playground`, { headers: { 'User-Agent': 'Mozilla/5.0 Lepton' }, signal: AbortSignal.timeout(15000) });
+    if (r.ok) { cache[slug] = { ...(c || {}), price: parsePrice(await r.text()), priceAt: Date.now() }; writeDocsCache(); }
+  } catch { /* offline: whatever was known before stands */ }
+  return (cache[slug] && cache[slug].price) || null;
+}
+// The rates a note lists by size, for a run with or without a video handed in.
+function ratesIn(note, withVideo) {
+  let text = String(note || '');
+  const lines = text.split(/\n\s*-\s*/);
+  if (lines.length > 1) { const mine = lines.find((l) => (withVideo ? /^with video/i : /^without video/i).test(l.trim())); if (mine) text = mine; }
+  const out = {};
+  for (const m of text.matchAll(/(\d{3,4}p|\d(?:\.\d)?k)\s*:\s*\$([\d.]+\d)/gi)) out[m[1].toLowerCase()] = Number(m[2]);
+  return out;
+}
+async function price(key, model, ctx) {
+  let m = model;
+  if (model.variants && model.variants.length) { try { m = pickVariant(model, ctx.medias || []); } catch { m = model.variants[0]; } }
+  const info = await pagePrice(m.slug);
+  if (!info || info.currency !== 'USD') return null;
+  const params = ctx.params || {}; const defs = Object.fromEntries((model.params || []).map((p) => [p.name, p.default]));
+  const val = (name) => { const v = params[name]; return v === undefined || v === null || v === '' || v === '__auto__' ? defs[name] : v; };
+  const rates = ratesIn(info.note, ((ctx.roles || {}).video || 0) > 0);
+  const res = String(val('resolution') || '').toLowerCase();
+  const listed = Object.values(rates);
+  let lo = info.amount, hi = info.amount, approx = false; const said = [];
+  if (rates[res] !== undefined) { lo = hi = rates[res]; said.push(/k$/.test(res) ? res.toUpperCase() : res); }
+  else if (listed.length) { lo = Math.min(...listed); hi = Math.max(...listed); approx = hi > lo; }
+  else if (res || val('quality')) approx = true; // one starting figure for a model with sizes: the least it can cost
+  if (/sec/i.test(info.unit)) {
+    const secs = parseFloat(val('duration'));
+    if (!(secs > 0)) return { usd: lo, per: 'second', approx: hi > lo, basis: said.join(', ') || 'by the second' };
+    said.push(`${secs} s`);
+    return { usd: lo * secs, ...(hi > lo ? { usdMax: hi * secs } : {}), ...(approx ? { approx: true } : {}), basis: said.join(', '), rate: `$${lo} a second${hi > lo ? ' and up' : ''}` };
+  }
+  return { usd: lo, ...(hi > lo ? { usdMax: hi } : {}), ...(approx ? { approx: true, from: hi === lo } : {}), basis: said.join(', ') || `one ${/image|generation/i.test(info.unit) ? 'picture' : info.unit}`, rate: `$${lo} per ${/generation/i.test(info.unit) ? 'run' : info.unit}${approx && hi === lo ? ' and up' : ''}` };
+}
+
 module.exports = {
-  cancel,
+  cancel, price,
   id: 'higgsfield', name: 'Higgsfield', short: 'Higgsfield',
   blurb: 'Seedance, Kling, Wan, Soul, Grok Imagine and the rest of the Higgsfield catalogue.',
   consoleUrl: 'https://console.higgsfield.ai',

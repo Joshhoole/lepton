@@ -130,7 +130,9 @@ function newJob(kind, provider, extra = {}) {
   jobs[j.id] = j; saveJobs();
   return j;
 }
-const publicJob = (j) => ({ id: j.id, status: j.status, result_url: j.result_url || null, extra_urls: j.extra_urls || [], error: j.error || null, text: j.text, kind: j.kind });
+const publicJob = (j) => ({ id: j.id, status: j.status, result_url: j.result_url || null, extra_urls: j.extra_urls || [], error: j.error || null, text: j.text, kind: j.kind, ...(j.cost && Number.isFinite(j.cost.usd) ? { cost: { usd: Number.isFinite(j.usd) ? j.usd : j.cost.usd, exact: !!j.cost.exact || Number.isFinite(j.usd), tokens: j.cost.tokens } } : {}) });
+// Writes a finished job's cost into the spending record (pricing.js sets this once it is loaded).
+let settleJob = () => {};
 
 // Run the provider call in the background and fan its outcome into the local records.
 // Stop: one control object per submit, shared by its jobs and kept in memory only. Until the provider module marks
@@ -145,13 +147,13 @@ function runGeneration(records, p, key, job_type, params, medias, n, m) {
       records.forEach((rec, i) => {
         const pj = out[i];
         if (!pj) { if (!TERMINAL.has(rec.status)) { rec.status = 'failed'; rec.error = errors[i] || errors[0] || 'Nothing was created'; } return; }
-        if (TERMINAL.has(pj.status)) { Object.assign(rec, { status: pj.status, result_url: pj.result_url || null, extra_urls: pj.extra_urls || [], error: pj.error || null }); }
+        if (TERMINAL.has(pj.status)) { Object.assign(rec, { status: pj.status, result_url: pj.result_url || null, extra_urls: pj.extra_urls || [], error: pj.error || null, ...(Number.isFinite(pj.usd) ? { usd: pj.usd } : {}) }); }
         else { rec.providerJobId = pj.id; rec.status = pj.status || 'in_progress'; }
       });
     } catch (e) {
       for (const rec of records) if (!TERMINAL.has(rec.status)) { rec.status = 'failed'; rec.error = e.message; }
     }
-    for (const rec of records) controls.delete(rec.id);
+    for (const rec of records) { controls.delete(rec.id); settleJob(rec); }
     saveJobs();
   })();
 }
@@ -195,6 +197,7 @@ async function refreshJob(j) {
     if (r.result_url) j.result_url = r.result_url;
     if (r.extra_urls) j.extra_urls = r.extra_urls;
     if (r.error) j.error = r.error;
+    settleJob(j);
     saveJobs();
   } catch (e) {
     j.lastError = e.message; // transient; keep polling
@@ -546,9 +549,17 @@ setTimeout(() => { try { storage.purgeAll(); } catch { /* next start */ } }, 500
 const thumbs = require('./thumbs.js')({ ROOT, UPLOADS, send, fail, readJson, readBody, projectMediaFile });
 setTimeout(() => thumbs.purge(), 8000).unref();
 
+// What runs cost (pricing.js): an estimate before, a record after.
+const pricing = require('./pricing.js')({
+  ROOT, PROVIDERS, keyFor, findModel, send, fail, readJson,
+  skillChars: (ids) => ids.reduce((n, id) => { try { const s = readSkill(String(id)); return n + (s ? s.chars : 0); } catch { return n; } }, 0),
+});
+settleJob = pricing.settle;
+
 const routes = {
   ...storage.routes,
   ...thumbs.routes,
+  ...pricing.routes,
   'GET /api/status': async (req, res) => {
     const providers = await Promise.all(Object.keys(PROVIDERS).map(providerStatus));
     const models = providers.reduce((n, p) => n + (p.models || 0), 0);
@@ -600,6 +611,8 @@ const routes = {
       const n = Math.max(1, Math.min(4, Number(count) || 1));
       const records = Array.from({ length: n }, () => newJob('generate', m.provider, { model: job_type }));
       runGeneration(records, p, keyFor(m.provider), job_type, params, medias, n, m);
+      // What each result is expected to cost, for the spending record. Worked out alongside the run, never in its way.
+      pricing.quote({ job_type, params, medias, count: 1 }).then((c) => { if (!c) return; for (const rec of records) { rec.cost = c; settleJob(rec); } saveJobs(); });
       send(res, 200, { jobs: records.map(publicJob), errors: [] });
     } catch (e) { fail(res, e); }
   },
@@ -633,14 +646,14 @@ const routes = {
 
   'POST /api/complete': async (req, res) => {
     try {
-      const { job_type, system: userSystem = '', instructions = '', prompt = '', medias = [], params = {}, skills = [] } = await readJson(req);
+      const { job_type, system: userSystem = '', instructions = '', prompt = '', medias = [], params = {}, skills = [], history = null } = await readJson(req);
       const m = await findModel(job_type);
       const p = PROVIDERS[m.provider];
       if (!p.complete) throw new ApiError(`${p.name} has no text models.`);
       const system = [userSystem, skills.length ? skillsPrompt(skills.map(String)) : ''].filter(Boolean).join('\n\n');
       const rec = newJob('complete', m.provider, { model: job_type, status: 'in_progress' });
       (async () => {
-        try { const r = await p.complete(keyFor(m.provider), job_type, { system, instructions, prompt, medias, params }); if (rec.status !== 'cancelled') { rec.text = r.text; rec.status = 'completed'; } }
+        try { const r = await p.complete(keyFor(m.provider), job_type, { system, instructions, prompt, medias, params, ...(Array.isArray(history) ? { history: history.slice(-400) } : {}) }); const c = pricing.tokenCost(m, r.usage); if (c) rec.cost = c; if (rec.status !== 'cancelled') { rec.text = r.text; rec.status = 'completed'; } settleJob(rec); }
         catch (e) { if (rec.status !== 'cancelled') { rec.status = 'failed'; rec.error = e.message; } }
         saveJobs();
       })();

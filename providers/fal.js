@@ -166,8 +166,44 @@ async function cancel(key, id) {
   } catch (e) { if (e.status === 400) return { cancelled: false, reason: 'fal.ai had already finished this one.' }; throw e; }
 }
 
+// ---------- what a run costs ----------
+// fal answers with each model's price and what the price is for (an image, a video, a second of video), given a key.
+// Asked once a day for every model on the list at once.
+const PRICING = 'https://api.fal.ai/v1/models/pricing';
+const PRICE_CACHE = path.join(ROOT, '.cache', 'fal-prices.json');
+const PRICE_TTL = 24 * 3600 * 1000;
+let priceCache = null;
+function readPrices() { if (priceCache) return priceCache; try { priceCache = JSON.parse(fs.readFileSync(PRICE_CACHE, 'utf8')); } catch { priceCache = {}; } return priceCache; }
+async function unitPrice(key, id) {
+  const cache = readPrices(); const fresh = (x) => cache[x] && Date.now() - cache[x].at < PRICE_TTL;
+  if (fresh(id)) return cache[id];
+  const ids = [...new Set([id, ...DEFAULT_MODELS, ...parse(key).models])].filter((x) => !fresh(x)).slice(0, 50);
+  try {
+    const r = await fetchJson(`${PRICING}?${ids.map((x) => `endpoint_id=${encodeURIComponent(x)}`).join('&')}`, { headers: hdr(key), timeoutMs: 20000 });
+    const got = new Map((r.prices || []).map((p) => [p.endpoint_id, p]));
+    for (const x of ids) { const p = got.get(x); cache[x] = p ? { at: Date.now(), price: Number(p.unit_price), unit: String(p.unit || ''), currency: p.currency } : { at: Date.now(), none: true }; }
+    try { fs.mkdirSync(path.dirname(PRICE_CACHE), { recursive: true }); fs.writeFileSync(PRICE_CACHE, JSON.stringify(cache)); } catch { /* kept in memory */ }
+  } catch { cache[id] = cache[id] || { at: Date.now() - PRICE_TTL + 600 * 1000, none: true }; } // unreachable: ask again in ten minutes
+  return cache[id];
+}
+async function price(key, model, ctx) {
+  const id = model.slug || model.job_type.replace(PREFIX, '');
+  const p = await unitPrice(key, id);
+  if (!p || p.none || !(p.price > 0) || (p.currency && p.currency !== 'USD')) return null;
+  const unit = p.unit.toLowerCase().replace(/s$/, '');
+  const params = ctx.params || {}; const def = (model.params || []).find((x) => x.name === 'duration');
+  if (/^second$/.test(unit)) {
+    const secs = parseFloat(params.duration !== undefined && params.duration !== '' ? params.duration : def && def.default);
+    if (!(secs > 0)) return { usd: p.price, per: 'second', basis: 'by the second' };
+    return { usd: p.price * secs, basis: `${secs} s`, rate: `$${p.price} a second` };
+  }
+  // One price per result. fal adjusts some of these for size and length, which its list does not spell out.
+  if (/^(image|video|request|generation|unit|audio|output)$/.test(unit)) return { usd: p.price, ...(model.type === 'video' ? { approx: true } : {}), basis: `one ${unit === 'unit' || unit === 'request' || unit === 'generation' || unit === 'output' ? 'run' : unit}`, rate: `$${p.price} per ${unit}` };
+  return { usd: p.price, per: unit, basis: `by the ${unit}` };
+}
+
 module.exports = {
-  cancel,
+  cancel, price,
   id: 'fal', name: 'fal.ai', short: 'fal',
   blurb: 'Nano Banana, Flux, Seedream, Veo, Kling, Seedance, Hailuo, Wan, LTX, Topaz upscaling and any other model id from fal.ai.',
   consoleUrl: 'https://fal.ai/dashboard/keys',
