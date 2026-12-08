@@ -136,8 +136,44 @@ function dialogueOf(text, fallback, voices = VOICES) {
   return out;
 }
 
+// HappyWan and HappyWan Prime take the same request. What Kie turns away is caught here first, so nothing is spent on it:
+// a start or end frame cannot go with references; "edit" and "extend" need a clip, and keep the clip's own shape; an
+// edit is as long as the clip it edits. References are named Image1, Video1, Audio1 in the prompt, in the order connected.
+function happywanCheck(params, medias) {
+  const has = (...roles) => medias.some((m) => roles.includes(m.role));
+  const how = params.reference_task_type;
+  if (has('start_image', 'end_image') && has('image', 'video', 'audio')) throw new ApiError('HappyWan takes a start or end frame, or references, but not both in one run. Disconnect the frames or the references.');
+  if ((how === 'edit' || how === 'extend') && !has('video')) throw new ApiError(`Connect the video to ${how} first, or set Connected video back to Auto.`);
+}
+function happywan(input) {
+  const refs = ['reference_image_urls', 'reference_video_urls', 'reference_audio_urls'].some((k) => Array.isArray(input[k]) && input[k].length);
+  const how = input.reference_task_type;
+  if (how === 'edit' || how === 'extend') input.aspect_ratio = 'adaptive';
+  if (how === 'edit') input.duration = -1;
+  if (!refs) delete input.reference_task_type;
+  // "image 2" is how a mention arrives; only numbers that point at something connected are rewritten, so "a video 12
+  // metres wide" stays as written.
+  const have = (kind) => (input[`reference_${kind}_urls`] || []).length;
+  if (input.prompt) input.prompt = String(input.prompt).replace(/\b(image|video|audio) (\d+)\b/g, (m, kind, n) => (Number(n) >= 1 && Number(n) <= have(kind) ? `${kind[0].toUpperCase()}${kind.slice(1)}${Number(n)}` : m));
+}
+function happywanSpec() {
+  return {
+    type: 'video', check: happywanCheck, shape: happywan, billsInputVideo: true, promptMax: 20000,
+    in: { start: ['first_frame_url', 1], end: ['last_frame_url', 1], image: ['reference_image_urls', 50], video: ['reference_video_urls', 10], audio: ['reference_audio_urls', 10] },
+    extra: () => [
+      P('aspect_ratio', 'string', 'adaptive', ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'], { labels: { adaptive: 'Adaptive' } }),
+      P('resolution', 'string', '720P', ['480P', '720P', '1080P']),
+      P('duration', 'integer', 5, null, { min: 2, max: 45 }),
+      P('audio', 'boolean', true),
+      P('reference_task_type', 'string', 'auto', ['auto', 'reference', 'edit', 'extend'], { labels: { auto: 'Auto', reference: 'Use as a reference', edit: 'Edit it', extend: 'Extend it' } }),
+    ],
+  };
+}
+
 // in: our port roles → the model's field; multi fields take arrays. extra: parameters beyond the prompt.
 // fixed: fields the API insists on receiving even though the node has no control for them. asString: numbers the API wants quoted.
+// check: a model's own rules, looked at before any file is uploaded. shape: its last word on the request, run once
+// everything is filled in and before anything is sent.
 const M = {
   // ---- images ----
   'nano-banana-pro': { name: 'Nano Banana Pro', type: 'image', in: { image: ['image_input', 8] }, extra: () => [P('aspect_ratio', 'string', 'auto', AR_IMG), P('resolution', 'string', '1K', ['1K', '2K', '4K']), P('output_format', 'string', 'png', ['png', 'jpg'])] },
@@ -163,14 +199,19 @@ const M = {
   // Omni image to video takes no shape of its own outside multi-shot: aspect_ratio has to be "auto" and the clip follows
   // the first frame, so it is sent fixed and the node has no Aspect control. It also needs a first frame.
   'kling-3.0-omni/text-to-video': { name: 'Kling 3.0 Omni · Text to video', type: 'video', in: {}, fixed: { customize_multi_shots: false }, extra: () => [P('aspect_ratio', 'string', '16:9', ['16:9', '9:16', '1:1']), P('resolution', 'string', '720p', ['720p', '1080p', '4k'], { labels: { '4k': '4K' } }), P('duration', 'integer', 5, null, { min: 3, max: 15 }), P('audio', 'boolean', false)] },
-  'kling-3.0-omni/image-to-video': { name: 'Kling 3.0 Omni · Image to video', type: 'video', in: { frames: ['image_urls', 2] }, requires: ['frames'], fixed: { customize_multi_shots: false, aspect_ratio: 'auto' }, extra: () => [P('resolution', 'string', '720p', ['720p', '1080p', '4k'], { labels: { '4k': '4K' } }), P('duration', 'integer', 5, null, { min: 3, max: 15 }), P('audio', 'boolean', false)] },
-  'grok-imagine/text-to-video': { name: 'Grok Imagine · Text to video', type: 'video', in: {}, extra: () => [P('aspect_ratio', 'string', '16:9', ['16:9', '9:16', '1:1', '3:2', '2:3']), P('resolution', 'string', '480p', ['480p', '720p']), P('duration', 'string', '6', ['6', '10']), P('mode', 'string', 'normal', ['normal', 'fun', 'spicy'])] },
-  'grok-imagine/image-to-video': { name: 'Grok Imagine · Image to video', type: 'video', in: { start: ['image_urls', 1] }, extra: () => [P('aspect_ratio', 'string', '16:9', ['16:9', '9:16', '1:1', '3:2', '2:3']), P('resolution', 'string', '480p', ['480p', '720p']), P('duration', 'string', '6', ['6', '10']), P('mode', 'string', 'normal', ['normal', 'fun', 'spicy'])] },
-  'wan/2-7-text-to-video': { name: 'Wan 2.7 · Text to video', type: 'video', in: {}, extra: () => [P('ratio', 'string', '16:9', ['16:9', '9:16', '1:1']), P('resolution', 'string', '720p', ['720p', '1080p']), P('duration', 'integer', 5, [5, 10]), P('negative_prompt', 'string', null), P('seed', 'integer', null)] },
-  'wan/2-7-image-to-video': { name: 'Wan 2.7 · Image to video', type: 'video', in: { start: ['first_frame_url', 1], end: ['last_frame_url', 1] }, extra: () => [P('resolution', 'string', '720p', ['720p', '1080p']), P('duration', 'integer', 5, [5, 10]), P('negative_prompt', 'string', null), P('seed', 'integer', null)] },
+  'kling-3.0-omni/image-to-video': { name: 'Kling 3.0 Omni · Image to video', type: 'video', in: { start: ['image_urls', 1, true] }, requires: ['start'], fixed: { customize_multi_shots: false, aspect_ratio: 'auto' }, extra: () => [P('resolution', 'string', '720p', ['720p', '1080p', '4k'], { labels: { '4k': '4K' } }), P('duration', 'integer', 5, null, { min: 3, max: 15 }), P('audio', 'boolean', false)] },
+  // Grok Imagine as Kie documents it (docs.kie.ai/market/grok-imagine, read 2026-12-08): 6 to 30 seconds, up to 1080p. Image to video takes its length quoted.
+  'grok-imagine/text-to-video': { name: 'Grok Imagine · Text to video', type: 'video', in: {}, extra: () => [P('aspect_ratio', 'string', '16:9', ['16:9', '9:16', '1:1', '3:2', '2:3']), P('resolution', 'string', '480p', ['480p', '720p', '1080p']), P('duration', 'integer', 6, null, { min: 6, max: 30 }), P('mode', 'string', 'normal', ['normal', 'fun', 'spicy'])] },
+  'grok-imagine/image-to-video': { name: 'Grok Imagine · Image to video', type: 'video', in: { start: ['image_urls', 1, true] }, asString: ['duration'], extra: () => [P('aspect_ratio', 'string', '16:9', ['16:9', '9:16', '1:1', '3:2', '2:3']), P('resolution', 'string', '480p', ['480p', '720p', '1080p']), P('duration', 'integer', 6, null, { min: 6, max: 30 }), P('mode', 'string', 'normal', ['normal', 'fun', 'spicy'])] },
+  'wan/2-7-text-to-video': { name: 'Wan 2.7 · Text to video', type: 'video', in: {}, extra: () => [P('ratio', 'string', '16:9', ['16:9', '9:16', '1:1']), P('resolution', 'string', '720p', ['720p', '1080p']), P('duration', 'integer', 5, null, { min: 2, max: 15 }), P('negative_prompt', 'string', null), P('seed', 'integer', null)] },
+  'wan/2-7-image-to-video': { name: 'Wan 2.7 · Image to video', type: 'video', in: { start: ['first_frame_url', 1], end: ['last_frame_url', 1] }, extra: () => [P('resolution', 'string', '720p', ['720p', '1080p']), P('duration', 'integer', 5, null, { min: 2, max: 15 }), P('negative_prompt', 'string', null), P('seed', 'integer', null)] },
   'hailuo/2-3-image-to-video-pro': { name: 'Hailuo 2.3 Pro · Image to video', type: 'video', in: { start: ['image_url', 1] }, extra: () => [P('duration', 'string', '6', ['6', '10']), P('resolution', 'string', '768P', ['768P', '1080P'])] },
   'hailuo/2-3-image-to-video-standard': { name: 'Hailuo 2.3 Standard · Image to video', type: 'video', in: { start: ['image_url', 1] }, extra: () => [P('duration', 'string', '6', ['6', '10']), P('resolution', 'string', '768P', ['768P', '1080P'])] },
   'topaz/video-upscale': { name: 'Topaz · Video upscale', type: 'video', noPrompt: true, in: { video: ['video_url', 1] }, extra: () => [P('upscale_factor', 'string', '2', ['2', '4'])] },
+  // HappyWan as Kie documents it (docs.kie.ai/market/happywan, read 2026-12-08). One model does text to video, start and
+  // end frames, references (pictures, clips and sound), editing a clip and extending one. See happywan() for its rules.
+  'happywan/video': { name: 'HappyWan', ...happywanSpec() },
+  'happywan/video-prime': { name: 'HappyWan Prime', ...happywanSpec() },
   // ---- audio ----
   // promptField: where the node's text goes. promptMax: the model's own cap. note: shown on the node under the model.
   'elevenlabs/text-to-speech-multilingual-v2': { name: 'ElevenLabs · Multilingual v2', type: 'audio', promptField: 'text', promptMax: SPEECH_MAX, in: {},
@@ -207,7 +248,7 @@ const generic = (id) => ({
 const DOCS = 'https://docs.kie.ai';
 const CATALOG_CACHE = path.join(ROOT, '.cache', 'kie-catalog.json');
 const CATALOG_TTL = 24 * 3600 * 1000;
-const CATALOG_V = 3; // 2: each model keeps the description of its request. 3: and how long its prompt may be. An older catalogue is read again at once.
+const CATALOG_V = 5; // 2: each model keeps the description of its request. 3: and how long its prompt may be. 4: and limits its page gives only in words. An older catalogue is read again at once.
 const SKIP_CATEGORY = /^(quickstart|common|chat|claude|gemini|grok|codex|kimi|deepseek[-\w]*|elevenlabs|gemini-omni-audio|gemini-omni-character)$/;
 const SKIP_PATH = /-tts$|text-to-speech|text-to-dialogue|audio-isolation|-openai$|human-identification|subject-detection|segment-map|layer-decomposition|video-to-video-lip-sync/;
 const VIDEO_HINT = /video|animate|motion|extend|transition|omnihuman|infinitalk|lip-sync|avatar|r2v|i2v|t2v|v2v|seedance|kling|hailuo|happyhorse|pixverse|vidu|minimax-h3|wan\/|ltx/i;
@@ -222,7 +263,20 @@ const ROLE_OF = {
   last_frame_url: ['end', false], end_image_url: ['end', false], tail_image_url: ['end', false],
   video_url: ['video', false], input_video_url: ['video', false], video_urls: ['video', true], reference_video_urls: ['video', true],
   audio_url: ['audio', false], reference_audio_urls: ['audio', true], element_input_audio_urls: ['audio', true],
+  // Spellings a few models use on their own (Recraft: "image"; PixVerse transition: "first_frame_image_url"; Wan 2.7 and HappyHorse: "reference_image").
+  image: ['image', false], reference_image: ['image', true], reference_video: ['video', true], first_frame_image_url: ['start', false], last_frame_image_url: ['end', false],
 };
+// A few of Kie's pages print their example spaced out (" image_url ": " 16 : 9 "). Names and short values are closed up again,
+// or the field is not recognised and the model shows without its inputs.
+function tidyExample(input) {
+  const out = {};
+  const close = (x) => (typeof x !== 'string' ? x : /^\s*https?:/.test(x) || x.trim().length <= 24 ? x.replace(/\s+/g, '') : x.trim());
+  for (const [k0, v0] of Object.entries(input || {})) {
+    const k = k0.trim();
+    out[k] = k === k0 ? v0 : Array.isArray(v0) ? v0.map(close) : close(v0);
+  }
+  return out;
+}
 // "Seedream4.5 - Text to Image" → "Seedream 4.5 · Text to image"; "Flux-2 - Pro Image to Image" → "Flux 2 · Pro image to image".
 const tidyName = (t) => {
   let n = t.replace(/\s+/g, ' ').trim();
@@ -306,8 +360,13 @@ function docOf(html, id) {
         if (Number.isFinite(p.minimum) && Number.isFinite(p.maximum) && p.minimum < p.maximum) { d.min = p.minimum; d.max = p.maximum; }
         if (t === 'array' && Number.isFinite(p.maxItems)) d.n = p.maxItems;
         if (required.has(k)) d.r = 1;
-        // A length given only in words ("Optional duration: 3s - 15s").
-        if (k === 'duration' && !d.e && d.min === undefined) { const r = /(\d+)\s*s?\s*(?:-|–|to)\s*(\d+)\s*s?\b/.exec(String(p.description || '')); if (r && Number(r[1]) < Number(r[2]) && Number(r[2]) <= 120) { d.min = Number(r[1]); d.max = Number(r[2]); } }
+        // Limits given only in words: "Optional duration: 3s - 15s", "the range is [2, 30]", "must be within [2, 30]", "Range is 1-4 when…" (the
+        // first range named is the one for a plain request).
+        if ((t === 'integer' || t === 'number' || k === 'duration') && !d.e && d.min === undefined) {
+          const text = String(p.description || '');
+          const r = /\b(?:range\s*(?:is|:)?|within|between)\s*\[?\s*(\d+)\s*(?:-|–|,|to|and)\s*(\d+)\s*\]?/i.exec(text) || (k === 'duration' ? /(\d+)\s*s?\s*(?:-|–|to)\s*(\d+)\s*s?\b/.exec(text) : null);
+          if (r && Number(r[1]) < Number(r[2]) && Number(r[2]) <= (k === 'duration' ? 120 : 1000)) { d.min = Number(r[1]); d.max = Number(r[2]); }
+        }
         out[k] = d;
       }
       if (Object.keys(out).length) return out;
@@ -332,9 +391,17 @@ async function readPage(href) {
 // Turn an example request into a model entry: ports from the file fields, controls from the rest. Where the page's own
 // description was read (doc), choices, limits and what is required come from it; the example then only supplies defaults.
 function fromExample(id, title, input, href, doc) {
-  const type = VIDEO_HINT.test(`${id} ${href}`) && !/image-to-image|text-to-image|image-edit|edit$|upscale\/image|image-upscale/.test(`${id} ${href}`) ? 'video' : 'image';
-  const spec = { name: tidyName(title), type, in: {}, fixed: {}, asString: [], params: [], requires: [] };
+  input = tidyExample(input);
   const D = doc || {};
+  // What the model makes. Its own page is asked first: a length in seconds, or a first or last frame, means a video; an
+  // id that ends in "image" ("kling-4-0/image", "wan/2-7-image-pro") is a picture model whatever family it is in. Only
+  // then do the words in the id decide ("…/video-edit" and "videoedit" make a video).
+  const fields = new Set([...Object.keys(D), ...Object.keys(input)]);
+  const timed = ['duration', 'first_frame_url', 'last_frame_url', 'first_frame_image_url', 'last_frame_image_url', 'num_frames', 'frames_per_second'].some((k) => fields.has(k));
+  const namedImage = /(^|[\/-])image(-pro)?$/i.test(id);
+  const byWords = VIDEO_HINT.test(`${id} ${href}`) && !/image-to-image|text-to-image|image-edit|(?<!video-?)edit$|upscale\/image|image-upscale/.test(`${id} ${href}`);
+  const type = timed ? 'video' : namedImage ? 'image' : byWords ? 'video' : 'image';
+  const spec = { name: tidyName(title), type, in: {}, fixed: {}, asString: [], params: [], requires: [] };
   // A field that takes files. A list stays a list even when it holds one file (Kling 2.6 takes "image_urls" of one).
   const file = (k, spare) => {
     const [role, multi] = ROLE_OF[k]; const d = D[k];
@@ -351,7 +418,10 @@ function fromExample(id, title, input, href, doc) {
     if (!num && d.t !== 'string') return false;
     const ranged = d.min !== undefined && d.max !== undefined;
     if (ranged && (num || k === 'duration')) {
-      const n = Number(v); const def = Math.max(d.min, Math.min(d.max, v !== '' && v !== null && Number.isFinite(n) ? n : Number.isFinite(Number(d.d)) ? Number(d.d) : d.min));
+      const n = Number(v);
+      // "n" is how many results one request makes. Kie's examples ask for the most (4); a node makes one unless told
+      // otherwise, as every other model does, so nothing is paid for that was not asked for.
+      const def = k === 'n' ? d.min : Math.max(d.min, Math.min(d.max, v !== '' && v !== null && Number.isFinite(n) ? n : Number.isFinite(Number(d.d)) ? Number(d.d) : d.min));
       spec.params.push(P(k, 'integer', def, null, { min: d.min, max: d.max }));
       if (!num) spec.asString.push(k);
       return true;
@@ -371,9 +441,10 @@ function fromExample(id, title, input, href, doc) {
     if (FIXED_FALSE.has(k)) { spec.fixed[k] = false; continue; }
     if ((v === null || typeof v !== 'object') && documented(k, v, D[k])) continue;
     if (typeof v === 'boolean') spec.params.push(P(k, 'boolean', v));
+    else if (k === 'seed') { if (typeof v === 'number' || typeof v === 'string') spec.params.push(P(k, 'integer', null)); } // any whole number; left out unless set
     else if (typeof v === 'number') spec.params.push(P(k, 'integer', v, null, k === 'duration' ? { min: 2, max: 15 } : { min: 0, max: 100 }));
     else if (typeof v === 'string') {
-      if (k === 'negative_prompt' || k === 'seed') continue;
+      if (k === 'negative_prompt') continue;
       if (ENUMS[k]) spec.params.push(P(k, 'string', v, [...new Set([...ENUMS[k], v])]));
       else if (k === 'duration') { spec.params.push(P(k, 'string', v, [...new Set(['3', '4', '5', '6', '8', '10', '12', v])])); spec.asString.push(k); }
       else if (/^\d+$/.test(v)) spec.params.push(P(k, 'string', v, [v]));
@@ -395,7 +466,23 @@ function fromExample(id, title, input, href, doc) {
     if (p) p.required = true;
     else if (['string', 'number', 'boolean'].includes(typeof input[k])) spec.fixed[k] = input[k];
   }
+  // What Lepton cannot run: a model that carries on from an earlier Kie task (upscale, extend or finish "task_id" …), and
+  // one that requires a file the canvas has no port for (a mask, a list of described references). Sending the page's own
+  // example in its place would run someone else's picture, so these are left out of the list.
+  const ports = new Set(Object.values(spec.in).map((x) => x[0]));
+  if (Object.keys({ ...input, ...D }).some((k) => /(^|_)task_?id$/i.test(k))) spec.unusable = 'needs an earlier task';
+  for (const [k, d] of Object.entries(D)) {
+    if (!d.r || k === 'prompt' || ports.has(k) || spec.params.some((x) => x.name === k)) continue;
+    const v = input[k];
+    if (d.t === 'array' || d.t === 'object' || /url|mask|file/i.test(k) || (typeof v === 'string' && /^https?:/.test(v))) { spec.unusable = `needs ${k}`; delete spec.fixed[k]; }
+  }
+  // A model whose result is a sound file (Seed Audio's separation and dubbing) is not one of the speech models the Audio
+  // node knows how to ask, and its result does not belong on a picture or video node.
+  if (D.output_format && Array.isArray(D.output_format.e) && D.output_format.e.some((x) => /^(mp3|wav|flac|ogg)$/i.test(String(x)))) spec.unusable = 'makes a sound file';
+  // Nor does one that answers in words: a transcript of a recording, a verdict on a picture.
+  if (/transcri|moderation|speech-to-text/i.test(id)) spec.unusable = 'answers in words, not with a file';
   spec.noPrompt = !('prompt' in input) && !D.prompt;
+  if (spec.noPrompt && !ports.size) spec.unusable = spec.unusable || 'nothing to give it';
   spec.extra = () => spec.params;
   return spec;
 }
@@ -416,20 +503,44 @@ async function scrapeCatalogue() {
   return catalog;
 }
 // The catalogue as specs keyed by id, refreshed in the background when it is a day old. First use waits a little.
-async function catalogueSpecs() {
+async function catalogueSpecs(force = false) {
   const c = readCatalog();
-  const stale = Date.now() - (c.at || 0) > CATALOG_TTL || c.v !== CATALOG_V || !Object.keys(c.models || {}).length;
+  // Refresh models reads Kie's pages again (not more than once in five minutes), so a model added today shows today.
+  const asked = force && Date.now() - (c.at || 0) > 5 * 60 * 1000;
+  const stale = asked || Date.now() - (c.at || 0) > CATALOG_TTL || c.v !== CATALOG_V || !Object.keys(c.models || {}).length;
   if (stale && !scraping) scraping = scrapeCatalogue().catch(() => null).finally(() => { scraping = null; });
+  if (scraping && asked) await Promise.race([scraping, new Promise((r) => setTimeout(r, 40000))]);
   // With nothing to show yet, wait a little. A catalogue from before the descriptions were kept has the old guessed
   // choices, which Kie turns away, so that one is waited for too (once, about a quarter of a minute).
   const old = c.v !== CATALOG_V && Object.keys(c.models || {}).length;
   if (scraping && (old || !Object.keys(c.models || {}).length)) await Promise.race([scraping, new Promise((r) => setTimeout(r, old ? 40000 : 15000))]);
   const out = {};
-  for (const [id, m] of Object.entries(readCatalog().models || {})) { try { out[id] = fromExample(id, m.title, m.input || {}, m.href || '', m.doc); } catch { /* skip odd page */ } }
+  for (const [id, m] of Object.entries(readCatalog().models || {})) { try { const spec = fromExample(id, m.title, m.input || {}, m.href || '', m.doc); if (!spec.unusable) out[id] = spec; } catch { /* skip odd page */ } }
   return out;
 }
 let specCache = {};
 function specFor(id) { return M[id] || specCache[id] || generic(id); }
+// The settings of a model. For the table above, a list of choices is replaced by the one on Kie's own page when that page
+// has been read: the table is written by hand and Kie adds and drops sizes (Seedance gained 4k, Seedream never took 4:5).
+// Lists with labels of Lepton's own ("Auto", "Edit it") are the table's to keep.
+function paramsOf(id, spec) {
+  const ps = spec.extra();
+  const doc = M[id] ? ((readCatalog().models || {})[id] || {}).doc : null;
+  if (!doc) return ps;
+  return ps.map((p) => {
+    const d = doc[p.name];
+    if (!Array.isArray(p.enum) || p.labels || !d || !Array.isArray(d.e) || !d.e.length) return p;
+    const num = p.type === 'integer' || p.type === 'number';
+    const said = num ? d.e.map(Number).filter(Number.isFinite) : d.e.map(String);
+    if (!said.length) return p;
+    const same = (x) => said.find((e) => String(e).toLowerCase() === String(x).toLowerCase());
+    // The table's order is kept for the choices both have; what only Kie lists follows.
+    const en = [...new Set([...p.enum.map(same).filter((e) => e !== undefined), ...said])];
+    const pick = (x) => en.find((e) => String(e).toLowerCase() === String(x).toLowerCase());
+    const def = pick(p.default) !== undefined ? pick(p.default) : pick(d.d) !== undefined ? pick(d.d) : en[0];
+    return { ...p, enum: en, default: def };
+  });
+}
 
 function parse(key) {
   try { const j = JSON.parse(key); if (j && j.key) return { key: j.key, models: Array.isArray(j.models) ? j.models : [] }; } catch { /* plain key */ }
@@ -463,11 +574,12 @@ function promptMaxOf(id, spec) {
 function toModel(id) {
   const spec = specFor(id);
   const max = promptMaxOf(id, spec);
-  const params = [...(spec.noPrompt ? [] : [P('prompt', 'string', null, null, { required: true, ...(max ? { maxLength: max } : {}) })]), ...spec.extra()];
+  const params = [...(spec.noPrompt ? [] : [P('prompt', 'string', null, null, { required: true, ...(max ? { maxLength: max } : {}) })]), ...paramsOf(id, spec)];
   return { job_type: PREFIX + id, display_name: spec.name, description: '', type: spec.type, provider: 'kie', slug: id, params, medias: mediasFor(spec), ...(spec.note ? { note: spec.note } : {}) };
 }
-async function listModels(key) {
-  specCache = await catalogueSpecs();
+async function listModels(key, force = false) {
+  if (force) newerPrices(true).catch(() => {}); // Refresh models brings the price list up to date too, without holding the list up
+  specCache = await catalogueSpecs(force);
   const ids = [...new Set([...Object.keys(M), ...Object.keys(specCache), ...parse(key).models])];
   return ids.map(toModel);
 }
@@ -496,7 +608,7 @@ async function publicUrl(key, m) {
 }
 
 // The settings a node always shows a value for.
-const SHOWN = new Set(['aspect_ratio', 'ratio', 'size', 'image_size', 'resolution', 'quality', 'mode', 'duration', 'background', 'output_format', 'sound', 'audio', 'generate_audio']);
+const SHOWN = new Set(['aspect_ratio', 'ratio', 'size', 'image_size', 'resolution', 'quality', 'mode', 'duration', 'background', 'output_format', 'sound', 'audio', 'generate_audio', 'n']);
 // A setting in the form the model takes it. A node can carry a value from before the model's list changed, or one saved
 // by a switch that wrote "on" and "off": a switch becomes true or false, and a choice that is not on the list is matched
 // without regard to capitals ("4K" for "4k") or, failing that, replaced by the model's own default.
@@ -513,9 +625,10 @@ function tidyValue(p, v) {
 async function generate(key, model, params, medias, count, _schema, ctl) {
   const id = model.replace(PREFIX, '');
   const spec = specFor(id);
+  if (spec.check) spec.check(params, medias);
   const input = { ...(spec.fixed || {}) };
   if (!spec.noPrompt && params.prompt && !spec.dialogue && !spec.turns) input[spec.promptField || 'prompt'] = params.prompt;
-  for (const p of spec.extra()) {
+  for (const p of paramsOf(id, spec)) {
     let v = tidyValue(p, params[p.name]);
     // A control left alone still shows a value, and Kie turns away a request that lacks a field it requires ("This field
     // is required"): the value on show is sent.
@@ -545,6 +658,8 @@ async function generate(key, model, params, medias, count, _schema, ctl) {
   const byRole = {}; for (const m of medias) (byRole[m.role] ||= []).push(m);
   for (const [role, [param, max, list]] of Object.entries(spec.in)) {
     if (role === 'frames') {
+      // First frame, then last, in one list: a last frame on its own would be read as the first.
+      if ((byRole.end_image || []).length && !(byRole.start_image || []).length) throw new ApiError(`${spec.name} needs a start frame to go with the end frame. Connect one, or move this picture to the start.`);
       const urls = []; for (const r of ['start_image', 'end_image']) for (const m of byRole[r] || []) urls.push(await publicUrl(key, m));
       if (urls.length) input[param] = urls.slice(0, max);
       continue;
@@ -556,6 +671,7 @@ async function generate(key, model, params, medias, count, _schema, ctl) {
   }
   const unused = medias.filter((m) => !Object.keys(spec.in).some((role) => (role === 'frames' ? ['start_image', 'end_image'] : [role === 'start' ? 'start_image' : role === 'end' ? 'end_image' : role]).includes(m.role)));
   if (unused.length) { const what = unused[0].role.replace('_', ' '); throw new ApiError(`${spec.name} doesn't take ${/^[aeiou]/.test(what) ? 'an' : 'a'} ${what} input.`); }
+  if (spec.shape) spec.shape(input);
   const tooLong = (msg) => {
     if (!/text length|maximum limit|too long/i.test(msg)) return msg;
     const len = String(input.prompt || '').length; const lim = promptMaxOf(id, spec);
@@ -624,6 +740,22 @@ async function priceRows() {
   if (pricing && !p.rows.length) await Promise.race([pricing, new Promise((r) => setTimeout(r, 8000))]);
   return readPrices().rows;
 }
+// A model the list has no row for may simply be newer than the list (HappyWan was added to Kie hours after the day's
+// copy was taken). The list is read again there and then, at most once an hour, and the answer waits a few seconds
+// for it. "Refresh models" in Settings does the same without the hour's wait. True when a newer list arrived.
+const PRICES_RETRY = 3600 * 1000;
+let priceTry = 0;
+async function newerPrices(force = false) {
+  if (process.env.KIE_PRICES === 'off') return false;
+  const had = readPrices().at || 0;
+  if (!pricing) {
+    if (!force && (Date.now() - had < PRICES_RETRY || Date.now() - priceTry < PRICES_RETRY)) return false;
+    priceTry = Date.now();
+    pricing = fetchPrices().catch(() => { /* the list in hand stands */ }).finally(() => { pricing = null; });
+  }
+  await Promise.race([pricing, new Promise((r) => setTimeout(r, 12000))]);
+  return (readPrices().at || 0) > had;
+}
 // Rows whose link does not name the model, by the words they open with.
 const PRICE_ALIAS = [
   [/^google nano banana pro\b/i, 'nano-banana-pro'], [/^google nano banana 2\b/i, 'nano-banana-2'], [/^google nano banana, /i, 'google/nano-banana'],
@@ -641,6 +773,7 @@ const PRICE_ALIAS = [
   [/^gpt-image-2-5-flare, (image|text)-to-image/i, (m) => `gpt-image-2-5-flare-${m[1].toLowerCase()}-to-image`],
   [/^meigen-ai infinitetalk/i, 'infinitalk/from-audio'], [/^recraft remove background/i, 'recraft/remove-background'], [/^recraft crisp upscale/i, 'recraft/crisp-upscale'],
   [/^ideogram character, /i, 'ideogram/character'],
+  [/^nemotron-3-5-transcribe\b/i, 'nvidia/nemotron-3-5-transcribe'],
 ];
 // Models the list prices under a sibling's name ("Text / Image to Video" filed under image to video).
 const PRICE_SHARE = {
@@ -666,7 +799,8 @@ function features(row) {
   for (const t of TIERS) if (new RegExp(`(^|[^a-z])${t}([^a-z]|$)`).test(v.replace(/\bstd\b/g, 'standard'))) f.tier.push(t);
   // Charged on top of a run, or by the token: not a price for the run itself.
   f.perInput = /\(each\)|input image|first image free|(^|,)\s*input\b/.test(v);
-  f.extra = f.perInput || /add-on|image input|video input, |svg output|cached/.test(v) || /token/i.test(row.u);
+  f.inVideo = /\binput video\b/.test(v); // each second of a clip handed in ("HappyWan Prime, 720P input video")
+  f.extra = f.perInput || f.inVideo || /add-on|image input|video input, |svg output|cached/.test(v) || /token/i.test(row.u);
   f.speech = /audio output/.test(v) && /token/i.test(row.u);
   return f;
 }
@@ -687,15 +821,35 @@ function pricesByModel(rows) {
   return byModel;
 }
 const usdOf = (row) => (Number.isFinite(row.usd) && row.usd > 0 ? row.usd : row.c * CREDIT_USD);
+// What a token-billed picture comes to, as a guide. OpenAI does not publish token counts per size for these models; a
+// reseller's price per quality and size at OpenAI's own rate gives them (prices.js keeps those rows), and they are
+// charged here at Kie's rate. A quality above High has no row: the figure is then "from".
+const GUIDE_SIZES = { '1k': ['1024-x-768', '1024-x-1024', '1024-x-1536', '1920-x-1080'], '2k': ['2560-x-1440'], '4k': ['3840-x-2160'] };
+function tokenPicture(row, quality, res) {
+  let t; try { t = require('./prices.js').prices().models || {}; } catch { return null; }
+  const openai = (t['gpt-image-2'] || {}).oi; if (!(openai > 0)) return null;
+  const over = quality === 'xhigh' || quality === 'max';
+  const qs = over ? ['high'] : ['low', 'medium', 'high'].includes(quality) ? [quality] : ['low', 'medium', 'high'];
+  const sizes = GUIDE_SIZES[res] || GUIDE_SIZES['1k'];
+  const tokens = []; for (const q of qs) for (const sz of sizes) { const g = t[`fal_ai/${q}/${sz}/gpt-image-2`]; if (g && g.img > 0) tokens.push(g.img / openai); }
+  if (!tokens.length) return null;
+  const lo = Math.min(...tokens), hi = Math.max(...tokens), perToken = row.c / 1e6, usdPer = usdOf(row) / 1e6;
+  const said = [over ? `${quality} quality` : qs.length === 1 ? `${qs[0]} quality` : 'any quality', (GUIDE_SIZES[res] ? res : '1k').toUpperCase()].join(', ');
+  return {
+    credits: lo * perToken, usd: lo * usdPer, ...(hi > lo && !over ? { creditsMax: hi * perToken, usdMax: hi * usdPer } : {}), approx: true, ...(over ? { from: true } : {}),
+    basis: said, rate: `Billed by the token (${row.c.toLocaleString('en-US')} credits per million image tokens), so this is a guide${over ? ' and the least it can cost' : ''}.`,
+  };
+}
 // One output of this model with these settings: { credits, usd, creditsMax?, usdMax?, approx?, basis, rate? }, or null
 // when Kie's list has no row for it.
 async function price(key, model, ctx) {
   const id = model.slug || model.job_type.replace(PREFIX, '');
-  const map = pricesByModel(await priceRows());
-  const rows = map.get(id) || map.get(PRICE_SHARE[id]);
+  const find = (map) => map.get(id) || map.get(PRICE_SHARE[id]);
+  let rows = find(pricesByModel(await priceRows()));
+  if ((!rows || !rows.length) && await newerPrices()) rows = find(pricesByModel(readPrices().rows));
   if (!rows || !rows.length) return null;
   const spec = specFor(id); const params = ctx.params || {}; const roles = ctx.roles || {};
-  const defs = Object.fromEntries(spec.extra().map((p) => [p.name, p.default]));
+  const defs = Object.fromEntries(paramsOf(id, spec).map((p) => [p.name, p.default]));
   const val = (name) => { const v = params[name]; return v === undefined || v === null || v === '' || v === '__auto__' ? defs[name] : v; };
   const low = (x) => (x === undefined || x === null ? '' : String(x).toLowerCase().replace(/\s+/g, ''));
   const hint = PRICE_HINT[id] || {};
@@ -706,7 +860,8 @@ async function price(key, model, ctx) {
     if (hint[name] && hint[name][v]) { res = hint[name][v]; break; }
     if (/^\d{3,4}p$|^\d(\.\d)?k$/.test(v)) { res = v; break; }
   }
-  const dur = Number(val('duration')); const hasDur = Number.isFinite(dur) && dur > 0;
+  // An edit is as long as the clip it edits, whatever the node's Duration says: its price is the rate, not a total.
+  const dur = Number(val('duration')); const hasDur = Number.isFinite(dur) && dur > 0 && val('reference_task_type') !== 'edit';
   const soundKey = ['sound', 'audio', 'generate_audio', 'generate_audio_switch'].find((n) => n in defs);
   const audio = soundKey ? (val(soundKey) === true || /^(true|on|yes|1)$/i.test(String(val(soundKey)))) : undefined;
   const vin = (roles.video || 0) > 0;
@@ -738,6 +893,10 @@ async function price(key, model, ctx) {
     const credits = (chars / 15) * 25 * speech.c / 1e6;
     return { credits, usd: credits * (usdOf(speech) / speech.c), approx: true, basis: `about ${Math.max(1, Math.round(chars / 15))} s of speech`, rate: `${speech.c} credits per million audio tokens` };
   }
+  // A picture billed by the token (GPT Image 2.6 Flare and Sunburst): the list gives the rate, not how many tokens a
+  // picture takes. The guide is what GPT Image 2 takes at each quality and size, at this model's rate.
+  const imgOut = rows.find((r) => /image output/i.test(r.d) && /token/i.test(r.u));
+  if (!cand.length && imgOut) return tokenPicture(imgOut, low(val('quality')), low(val('resolution')));
   if (!cand.length) return null;
   const said = [];
   const one = (r) => {
@@ -767,10 +926,14 @@ async function price(key, model, ctx) {
   if (/1000 characters/.test(cand[0].u)) said.push(`${(ctx.chars || 0).toLocaleString()} characters`);
   const range = hi.credits > lo.credits;
   const first = cand[0];
+  // A clip handed in is charged by its length too, which is not known here: the figure is for the result alone.
+  const inRow = rows.find((r) => r.f.inVideo && (!r.f.res.length || !res || r.f.res.includes(res)));
+  const clipToo = vin && (inRow || spec.billsInputVideo);
+  if (clipToo) said.push(`plus ${inRow ? inRow.c : first.c} credits for each second of the connected video`);
   return {
     credits: lo.credits + addC, usd: lo.usd + addU,
     ...(range ? { creditsMax: hi.credits + addC, usdMax: hi.usd + addU } : {}),
-    ...(scaled || loose || range ? { approx: true } : {}),
+    ...(scaled || loose || range || clipToo ? { approx: true } : {}),
     basis: said.join(', ') || (range ? 'depends on the size of the result' : first.d.split(',').slice(1).join(',').trim() || 'one run'),
     rate: scaled ? `About ${Number((lo.credits / dur).toFixed(2))} credits a second, worked out from the ${first.f.dur} s price` : `${first.c} credit${first.c === 1 ? '' : 's'} ${first.u}${cand.length > 1 && range ? ' and up' : ''}`,
   };

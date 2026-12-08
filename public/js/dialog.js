@@ -18,7 +18,11 @@ export function ask({ title, message, buttons }) {
     }
     const onKey = (e) => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(buttons.find((b) => b.value === 'cancel') ? 'cancel' : buttons[buttons.length - 1].value); }
-      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); const d = buttons.find((b) => b.kind === 'primary') || buttons[0]; finish(d.value); }
+      if (e.key === 'Enter') {
+        e.stopPropagation();
+        if (row.contains(document.activeElement)) return; // a button has the focus (Tab moved it to Cancel, say): Enter presses that one
+        e.preventDefault(); const d = buttons.find((b) => b.kind === 'primary') || buttons[0]; finish(d.value);
+      }
     };
     window.addEventListener('keydown', onKey, true);
     box.hidden = false;

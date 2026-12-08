@@ -418,8 +418,8 @@ export function renderRefStrip(node, root) {
       chip.addEventListener('contextmenu', (e) => {
         e.preventDefault(); e.stopPropagation(); hidePeek();
         bus.emit('ctx:show', { x: e.clientX, y: e.clientY, items: [
-          { label: `Mention as @${esc(t.tag)}`, run: () => mention('tag') },
-          ...(t.canName ? [{ label: `Mention as @${esc(clipName(t.mention))}`, run: () => mention('name') }] : []),
+          { label: `Mention as @${t.tag}`, run: () => mention('tag') },
+          ...(t.canName ? [{ label: `Mention as @${clipName(t.mention)}`, run: () => mention('name') }] : []),
           '-',
           { label: 'Rename…', run: () => renameBox(chip, t.src) },
           ...(linked ? [] : [{ label: 'Disconnect', danger: true, run: () => { spotlight(null); removeEdge(t.edge); } }]),
@@ -536,7 +536,7 @@ function reconcile(id) {
     for (const e of incoming(nid)) {
       if (e.toPort !== 'prompt' && !String(e.toPort).startsWith('s_')) continue;
       const src = state.nodes[e.from]; if (!src || seen.has(src.id)) continue; seen.add(src.id);
-      if (src.type === 'batch') { up(src.id); continue; }
+      if (src.type === 'batch' || src.type === 'combine') { up(src.id); continue; }
       if (contextFor(src, 'downstream') !== node) continue;
       const field = src.type === 'prompt' ? 'text' : isLLM(src) ? 'output' : null;
       if (field && apply(src, field, src.data[field])) bus.emit('prompt:change', src.id);

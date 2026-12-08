@@ -55,9 +55,11 @@ async function providerModels(pid, force = false) {
   const p = PROVIDERS[pid]; const key = keyFor(pid);
   if (!key) { delete cache[pid]; return null; }
   const c = cache[pid];
-  if (!force && c && c.key === key && Date.now() - c.at < 10 * 60 * 1000) { if (c.error) throw c.error; return c.models; }
+  // A good list is kept for ten minutes. A failed one for twenty seconds only: a provider that could not be reached as
+  // Lepton started (the network still coming up) is asked again almost at once.
+  if (!force && c && c.key === key && Date.now() - c.at < (c.error ? 20 * 1000 : 10 * 60 * 1000)) { if (c.error) throw c.error; return c.models; }
   try {
-    const models = await p.listModels(key);
+    const models = await p.listModels(key, force);
     cache[pid] = { key, at: Date.now(), models };
     return models;
   } catch (e) {
@@ -197,10 +199,21 @@ async function refreshJob(j) {
     if (r.result_url) j.result_url = r.result_url;
     if (r.extra_urls) j.extra_urls = r.extra_urls;
     if (r.error) j.error = r.error;
+    delete j.failingSince; delete j.pollFails;
     settleJob(j);
     saveJobs();
   } catch (e) {
-    j.lastError = e.message; // transient; keep polling
+    // Usually passing (the network dropped, the provider hiccuped): keep asking, since the result is paid for. It ends
+    // only when the provider says it has no such job several times running, or when nothing but errors has come back
+    // for twenty minutes; before this, such a job spun for ever.
+    j.lastError = e.message;
+    j.failingSince = j.failingSince || Date.now(); j.pollFails = (j.pollFails || 0) + 1;
+    const gone = e.code === 'API_404' && j.pollFails >= 5;
+    if (gone || Date.now() - j.failingSince > 20 * 60 * 1000) {
+      j.status = 'failed';
+      j.error = gone ? `${(p && p.name) || pid} no longer has this run (${e.message}).` : `Its progress could not be read for 20 minutes (${e.message}). The result may still be at ${(p && p.name) || pid}.`;
+      settleJob(j); saveJobs();
+    }
   }
   return j;
 }
@@ -251,7 +264,7 @@ async function localiseUrl(url, dir) {
     if (url.startsWith(`/projects/${id}/media/`)) return url;
     let src = null, name = null;
     if (url.startsWith('/uploads/')) { src = path.join(UPLOADS, path.basename(url)); name = path.basename(url); }
-    else if (url.startsWith('/projects/')) { const [, , pid, , ...rest] = url.split('/'); const pdir = decPath(pid); if (pdir) { src = path.join(pdir, 'media', ...rest); name = rest.join('_'); } }
+    else if (url.startsWith('/projects/')) { const [, , pid, , ...rest] = url.split('/'); const pdir = decPath(pid); const rel = decodePath(rest.join('/')); if (pdir && rel) { const from = path.join(pdir, 'media'); const abs = path.normalize(path.join(from, rel)); if (abs.startsWith(from + path.sep)) { src = abs; name = rel.split('/').join('_'); } } }
     else if (/^https?:\/\//.test(url)) {
       name = `remote-${crypto.createHash('sha1').update(url).digest('hex').slice(0, 12)}${path.extname(new URL(url).pathname) || ''}`;
       const dest = path.join(mediaDir, name);
@@ -297,9 +310,7 @@ function serveProjectMedia(req, res, urlPath) {
   if (!abs.startsWith(mediaDir + path.sep)) return send(res, 403, { error: 'Forbidden' });
   fs.stat(abs, (err, st) => {
     if (err || !st.isFile()) return send(res, 404, { error: 'Not found' });
-    const type = STATIC_MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream';
-    res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Cache-Control': 'public, max-age=31536000', 'Accept-Ranges': 'bytes' });
-    fs.createReadStream(abs).pipe(res);
+    sendFile(req, res, abs, st, STATIC_MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream', 'public, max-age=31536000');
   });
 }
 
@@ -511,6 +522,26 @@ async function readJson(req, limit = 8 * 1024 * 1024) { const buf = await readBo
 // An address with a broken % sequence in it decodes to nothing rather than throwing.
 const decodePath = (s) => { try { return decodeURIComponent(s); } catch { return null; } };
 
+// One file to the browser: all of it, or the part a player asks for (video and audio are fetched in ranges, and Safari
+// plays nothing without them). A range that does not fit the file is answered 416 and one that cannot be read is
+// ignored; either used to reach the file reader as it was, which throws on it and stopped Lepton (an empty clip asked
+// for "bytes=0-" was enough).
+function sendFile(req, res, abs, st, type, cacheControl) {
+  const head = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': cacheControl };
+  const pipe = (opts) => fs.createReadStream(abs, opts).on('error', () => res.destroy()).pipe(res);
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || '').trim());
+  if (m && (m[1] || m[2]) && /^video|^audio/.test(type)) {
+    let start, end;
+    if (m[1] === '') { start = Math.max(0, st.size - Number(m[2])); end = st.size - 1; } // "the last N bytes"
+    else { start = Number(m[1]); end = m[2] === '' ? st.size - 1 : Math.min(Number(m[2]), st.size - 1); }
+    if (!(start <= end) || start >= st.size) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}`, 'Content-Length': 0 }); return res.end(); }
+    res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
+    return pipe({ start, end });
+  }
+  res.writeHead(200, { ...head, 'Content-Length': st.size });
+  pipe();
+}
+
 function serveStatic(req, res, urlPath) {
   // Two folders are served: public/ (the app itself) and uploads/. Nothing beside or above them, and no hidden files.
   const file = decodePath(urlPath === '/' ? '/index.html' : urlPath);
@@ -521,16 +552,7 @@ function serveStatic(req, res, urlPath) {
   if (!abs.startsWith(base + path.sep) || path.relative(base, abs).split(path.sep).some((seg) => seg.startsWith('.'))) return send(res, 403, { error: 'Forbidden' });
   fs.stat(abs, (err, st) => {
     if (err || !st.isFile()) return send(res, 404, { error: 'Not found' });
-    const type = STATIC_MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream';
-    const range = req.headers.range;
-    if (range && /^video|^audio/.test(type)) {
-      const [s, e] = range.replace('bytes=', '').split('-');
-      const start = Number(s) || 0; const end = e ? Number(e) : st.size - 1;
-      res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 });
-      return fs.createReadStream(abs, { start, end }).pipe(res);
-    }
-    res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Cache-Control': base === ROOT ? 'public, max-age=31536000' : 'no-cache', 'Accept-Ranges': 'bytes' });
-    fs.createReadStream(abs).pipe(res);
+    sendFile(req, res, abs, st, STATIC_MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream', 'no-cache');
   });
 }
 
@@ -857,14 +879,34 @@ const routes = {
       const remote = url.searchParams.get('url');
       const u = new URL(remote);
       if (u.protocol !== 'https:') throw new Error('Only https URLs');
-      https.get(remote, (r) => {
-        const headers = { 'Content-Type': r.headers['content-type'] || 'application/octet-stream' };
-        if (r.headers['content-length']) headers['Content-Length'] = r.headers['content-length'];
-        const dl = url.searchParams.get('download');
-        if (dl) headers['Content-Disposition'] = `attachment; filename="${dl.replace(/"/g, '')}"`;
-        res.writeHead(r.statusCode || 200, headers);
-        r.pipe(res);
-      }).on('error', (e) => fail(res, e));
+      const dl = url.searchParams.get('download');
+      const stop = (e) => { if (res.headersSent) res.destroy(); else fail(res, e); };
+      // The file is passed on as it comes. A redirect is followed (a few times, https only), and nothing in here can
+      // throw outside the catch: a file name with a dash, an accent or an emoji in it used to stop Lepton, since a
+      // header only takes plain letters. The name now goes twice, plain and in full.
+      const get = (target, hops) => {
+        const rq = https.get(target, (r) => {
+          try {
+            if ([301, 302, 303, 307, 308].includes(r.statusCode) && r.headers.location && hops > 0) {
+              r.resume(); const next = new URL(r.headers.location, target);
+              if (next.protocol !== 'https:') throw new Error('Only https URLs');
+              return get(next.href, hops - 1);
+            }
+            const headers = { 'Content-Type': r.headers['content-type'] || 'application/octet-stream' };
+            if (r.headers['content-length']) headers['Content-Length'] = r.headers['content-length'];
+            if (dl) {
+              const clean = dl.replace(/[\r\n"\\]/g, '');
+              const full = encodeURIComponent(clean).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+              headers['Content-Disposition'] = `attachment; filename="${clean.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${full}`;
+            }
+            res.writeHead(r.statusCode || 200, headers);
+            r.on('error', () => res.destroy()).pipe(res);
+          } catch (e) { r.destroy(); stop(e); }
+        });
+        rq.on('error', stop);
+        rq.setTimeout(120000, () => rq.destroy(new Error('The file took too long to arrive.')));
+      };
+      get(remote, 3);
     } catch (e) { fail(res, e); }
   },
 };

@@ -232,8 +232,6 @@ function describe(step) {
 // Both return what was put back or done again, in a few words, or null when there was nothing.
 export function undo() { commit(); const s = undos.pop(); if (!s) return null; const what = describe(s); apply(s, 'undo'); redos.push(s); return what; }
 export function redo() { commit(); const s = redos.pop(); if (!s) return null; const what = describe(s); apply(s, 'redo'); undos.push(s); return what; }
-export const canUndo = () => undos.length > 0;
-export const canRedo = () => redos.length > 0;
 
 // ---------- another board, or the same board with its files moved ----------
 function reset() { undos.length = 0; redos.length = 0; byUser = false; runEdits.clear(); removed.clear(); last = take(); }

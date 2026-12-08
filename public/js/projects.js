@@ -103,7 +103,9 @@ async function promptNew() {
   if (!(await settleUnsaved())) return;
   showForm('Create', 'Untitled project', async (name) => {
     removeNodes(Object.keys(state.nodes)); state.groups = {}; state.strokes = []; bus.emit('strokes'); state.selGroup = null; bus.emit('groups:render');
-    state.view = { x: 0, y: 0, z: 1 }; applyView(); state.name = name; bus.emit('history:reset'); // a new project: ⌘Z does not reach back into the last one $('#board-name').textContent = name; $('#empty').hidden = false;
+    state.view = { x: 0, y: 0, z: 1 }; applyView(); state.name = name;
+    bus.emit('history:reset'); // a new project: ⌘Z does not reach back into the last one
+    $('#board-name').textContent = name; $('#empty').hidden = false;
     await saveAs(name);
   });
 }
@@ -202,6 +204,7 @@ export async function openProject(ref) {
     $('#empty').hidden = Object.keys(state.nodes).length > 0;
     state.project.savedHash = boardHash(); state.dirty = false;
     save(true); bus.emit('project');
+    resumeAll(); // a run that was still going when the project was last open is picked up again
     requestAnimationFrame(() => setTimeout(() => fitToView(120), 60));
     toast(`Opened "${r.name}".`, 'ok');
   });

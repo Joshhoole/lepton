@@ -364,7 +364,7 @@ function startGroupDrag(ev, groupId) {
   if (g.collapsed) { state.sel.clear(); bus.emit('selection'); } else select(ids);
   state.selGroup = groupId; bus.emit('groups:render');
   mode = 'drag';
-  start = { x: ev.clientX, y: ev.clientY, ids, orig: ids.map((i) => ({ x: state.nodes[i].x, y: state.nodes[i].y })), moved: false, fromGroup: true, groupId, noSnap: !!g.collapsed };
+  start = { x: ev.clientX, y: ev.clientY, ids, orig: ids.map((i) => ({ x: state.nodes[i].x, y: state.nodes[i].y })), moved: false, fromGroup: true, groupId, noSnap: !!g.collapsed, onBar: !!ev.target.closest('.group-bar') };
   vp.setPointerCapture(ev.pointerId);
   ev.preventDefault();
 }
@@ -473,7 +473,8 @@ function finishConnect(src, dst) {
   const resolve = (end, dir, cb) => {
     if (!end.group) return cb([end]);
     const g = state.groups[end.group]; if (!g) return cb([]);
-    const want = dir === 'in' ? innerPorts(g, 'in').filter((p) => canConnect(end.type, p.type)) : innerPorts(g, 'out').filter((p) => canConnect(p.type, end.type));
+    // A drop on the card's own "Media" or link dot names that kind of port (end.type is then the dot's kind, not a source's): those ports are meant.
+    const want = dir === 'in' ? innerPorts(g, 'in').filter((p) => p.type === end.type || canConnect(end.type, p.type)) : innerPorts(g, 'out').filter((p) => canConnect(p.type, end.type));
     if (want.length <= 1) return cb(want);
     pick(dir === 'in' ? `Connect into "${g.label}" at…` : `Connect from "${g.label}"…`, want, (p) => cb([p]));
   };
@@ -567,7 +568,7 @@ function endInteraction(ev) {
       if (insertNodeOnEdge(start.ids[0], start.insertEdge)) bus.emit('toast', { msg: 'Connected in line.', kind: 'ok' });
     }
     if (start.moved && !start.fromGroup) bus.emit('nodes:dropped', { ids: start.ids, clientX: ev.clientX, clientY: ev.clientY });
-    if (!start.moved && start.fromGroup && state.groups[start.groupId]?.collapsed && !ev.target.closest('.group-bar')) setCollapsed(start.groupId, false);
+    if (!start.moved && start.fromGroup && state.groups[start.groupId]?.collapsed && !start.onBar) setCollapsed(start.groupId, false); // the pointer is captured by now, so where it went down is what counts
     if (start.moved) save();
     if (!start.moved && start.link && start.link.isConnected) bus.emit('link:click', start.link.href);
     if (!start.moved && start.pic && start.pic.isConnected) start.pic.dispatchEvent(new CustomEvent('pick'));
@@ -603,7 +604,7 @@ function endInteraction(ev) {
     connect = null;
   } else if (mode === 'marquee') {
     marqueeEl.hidden = true;
-    if (!start.moved) { state.selGroup = null; clearSelection(); bus.emit('canvas:click'); }
+    if (!start.moved) { state.selGroup = null; clearSelection(); }
   } else if (mode === 'pan') {
     vp.classList.remove('panning');
   }

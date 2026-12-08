@@ -55,6 +55,8 @@ export function showPeek(anchorEl, spec, delay = 200) {
   }, delay);
 }
 export function peekSuppressed(on) { suppressed = on; if (on) hidePeek(); }
+// The thing hovered can be redrawn under the pointer (a tile, when a result arrives): its card goes with it.
+window.addEventListener('pointermove', () => { if (el && anchor && !anchor.isConnected) hidePeek(); }, true);
 // Anything that moves the board, or a press anywhere, takes the card away.
 window.addEventListener('pointerdown', hidePeek, true);
 window.addEventListener('wheel', hidePeek, { capture: true, passive: true });

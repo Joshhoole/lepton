@@ -125,20 +125,61 @@ function addSampleMedia(params, sampleKeys, slug) {
   }
   return params;
 }
-const DOCS_VERSION = 5; // bump when the way pages are read changes, so cached entries are refreshed
+// The page's own JSON schema ("Input JSON Schema"). Pages whose table has another layout (Happy Wan) are read from it,
+// and it is the one place that says which settings an endpoint fixes to a single value.
+function pageSchema(html) {
+  const t = html.replace(/\\u003c/g, '<').replace(/\\u003e/g, '>').replace(/\\u0026/g, '&').replace(/\\\\/g, '\u0001').replace(/\\"/g, '"').replace(/\\n/g, '\n').replace(/\u0001/g, '\\');
+  const i = t.indexOf('### Input JSON Schema'); if (i < 0) return null;
+  const m = /```json\n([\s\S]*?)\n```/.exec(t.slice(i, i + 80000)); if (!m) return null;
+  try { const s = JSON.parse(m[1]); return s && typeof s.properties === 'object' ? s : null; } catch { return null; }
+}
+// What the schema adds to the table: settings Lepton can show (text, numbers, switches, lists of links), not nested objects.
+const SHOWABLE = /^(string|integer|number|boolean|array\[string\])(\|null)?$/;
+function withPageSchema(params, sch, slug) {
+  if (!sch) return { params, taken: new Set(params.map((x) => x.name)) };
+  const fromTable = params.length > 0; // a page whose table was read keeps the table's word on what is required
+  // Where both describe a setting, the schema's choices and limits win: it is what the endpoint checks a request against,
+  // and the table's wording can be misread (Seedream 5 Pro's "1k, 1.5k, 2k" came out as "1k, 1").
+  const closed = sch.additionalProperties === false;
+  params = params.filter((x) => !closed || sch.properties[x.name] || x.name === 'prompt');
+  for (const x of params) {
+    const q = sch.properties[x.name]; if (!q) continue;
+    const en = q.enum || (q.anyOf || []).flatMap((t) => t.enum || []);
+    if (en.length) x.enum = en;
+    if (q.minimum !== undefined) x.min = q.minimum;
+    if (q.maximum !== undefined) x.max = q.maximum;
+    if (q.maxItems !== undefined) x.maxItems = q.maxItems;
+  }
+  const taken = new Set(params.map((x) => x.name));
+  for (const x of paramsFromJsonSchema(sch)) { if (!taken.has(x.name) && SHOWABLE.test(x.type)) params.push(x); taken.add(x.name); }
+  // A setting with one accepted value ("mode": "i2v") is not a choice: it is left out, and the endpoint fills it in.
+  const fixed = new Set(Object.entries(sch.properties).filter(([, q]) => q && q.const !== undefined).map(([k]) => k));
+  params = params.filter((x) => !fixed.has(x.name));
+  // "Give a start frame or an end frame" is written as a condition, not as a required field. Lepton asks for the start frame,
+  // which also keeps reference images going to the reference endpoint of the same family.
+  if (!fromTable && /image-to-video/.test(slug) && !params.some((x) => x.required && MEDIA_KEY.test(x.name))) {
+    const start = params.find((x) => /^(image_url|image|start_image_url|first_frame_url)$/.test(x.name));
+    if (start) start.required = true;
+  }
+  return { params, taken };
+}
+const DOCS_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+const DOCS_VERSION = 7; // bump when the way pages are read changes, so cached entries are refreshed
 async function fetchModelDocs(slug) {
   const cache = readDocsCache();
-  if (cache[slug] && cache[slug].v === DOCS_VERSION) return cache[slug].params;
+  // A model's page is read again after a week, so a resolution or length Higgsfield adds shows up without a new Lepton.
+  if (cache[slug] && cache[slug].v === DOCS_VERSION && Date.now() - (cache[slug].at || 0) < DOCS_MAX_AGE) return cache[slug].params;
   try {
     const r = await fetch(`https://open.higgsfield.ai/models/${slug}/playground`, { headers: { 'User-Agent': 'Mozilla/5.0 Lepton' }, signal: AbortSignal.timeout(20000) });
     if (!r.ok) return cache[slug] ? cache[slug].params : null;
     const html = await r.text();
-    // The table is the best source; whatever it leaves out (Kling 4.0's table lists only the prompt) comes from the code sample.
-    let params = parseParamTable(html);
-    const have = new Set(params.map((x) => x.name));
+    // The table is the best source; what it leaves out comes from the page's schema, then from the code sample.
+    const read = withPageSchema(parseParamTable(html), pageSchema(html), slug);
+    let params = read.params;
+    const have = read.taken;
     for (const x of paramsFromSample(parseSampleValues(html))) if (!have.has(x.name)) params.push(x);
     params = addSampleMedia(params, parseSampleInputs(html), slug);
-    if (params.length) { cache[slug] = { params, at: Date.now(), v: DOCS_VERSION, price: parsePrice(html), priceAt: Date.now() }; writeDocsCache(); return params; }
+    if (params.length) { cache[slug] = { params, at: Date.now(), v: DOCS_VERSION, price: parsePrice(html, slug), priceAt: Date.now(), pv: PRICE_V }; writeDocsCache(); return params; }
   } catch { /* offline or page changed */ }
   return cache[slug] ? cache[slug].params : null;
 }
@@ -166,7 +207,8 @@ function normalizeModel(m, paramsOverride) {
     operation_type: m.operation_type || [], credits: Number(m.base_credits || 0) || 0, params, medias: mediaRolesFor(params, type), schemaSource, slug,
   };
 }
-const isUsable = (m) => !m.is_workflow && !(m.operation_type || []).includes('character') && m.slug !== 'soul-id';
+// "finalize-draft" finishes an earlier draft by its id, which a node has no way to hold, so it is left out.
+const isUsable = (m) => !m.is_workflow && !(m.operation_type || []).includes('character') && m.slug !== 'soul-id' && !/\/finalize-draft$/.test(m.slug || '');
 
 const CURATED = [
   'bytedance/seedance-2.0', 'bytedance/seedance-2.5', 'kling-video/v3.0/std', 'kling-video/v3.0/pro', 'kling-video/o3', 'kling-video/omni',
@@ -182,11 +224,31 @@ const familyOf = (slug) => slug.split('/').filter((seg) => !MODE_SEGMENTS.has(se
 const isModeVariant = (slug) => slug.split('/').some((seg) => MODE_SEGMENTS.has(seg));
 const humanize = (s) => s.replace(/-/g, ' ').replace(/\b(std|pro|4k|v\d)\b/gi, (m) => ({ std: 'Standard', pro: 'Pro', '4k': '4K' }[m.toLowerCase()] || m.toUpperCase())).replace(/^\w/, (c) => c.toUpperCase());
 
+// One model, several endpoints: a setting shows every choice any of its endpoints takes, and the widest range. The endpoint
+// picked at run time is then held to its own list (see checkChoices), so a choice it lacks is named before anything is sent.
 function unionOf(variants) {
-  const params = []; const seen = new Set();
-  for (const v of variants) for (const p of v.params) if (!seen.has(p.name)) { seen.add(p.name); params.push(p); }
-  const medias = []; const roles = new Set();
-  for (const v of variants) for (const m of v.medias) if (!roles.has(m.role)) { roles.add(m.role); medias.push(m); }
+  const params = []; const byName = new Map();
+  for (const v of variants) for (const p of v.params) {
+    const have = byName.get(p.name);
+    if (!have) { const c = { ...p, ...(Array.isArray(p.enum) ? { enum: [...p.enum] } : {}) }; byName.set(p.name, c); params.push(c); continue; }
+    if (Array.isArray(have.enum) && Array.isArray(p.enum)) {
+      const extra = (a, b) => a.filter((x) => !b.some((y) => String(y) === String(x)));
+      have.enum = p.enum.length > have.enum.length ? [...p.enum, ...extra(have.enum, p.enum)] : [...have.enum, ...extra(p.enum, have.enum)];
+    }
+    if (typeof have.min === 'number' && typeof p.min === 'number') have.min = Math.min(have.min, p.min);
+    if (typeof have.max === 'number' && typeof p.max === 'number') have.max = Math.max(have.max, p.max);
+  }
+  // An input or setting is a must for the merged model only when every one of its endpoints insists on it: Seedance's
+  // image-to-video needs a start frame, its text-to-video takes none, so the model as a whole runs without one. (The
+  // endpoint that is picked for a run still checks what it needs itself.)
+  for (const c of params) if (c.required) c.required = variants.every((v) => v.params.some((p) => p.name === c.name && p.required));
+  const medias = []; const byRole = new Map();
+  for (const v of variants) for (const m of v.medias) {
+    const have = byRole.get(m.role);
+    if (!have) { const c = { ...m }; byRole.set(m.role, c); medias.push(c); continue; }
+    if (typeof have.max === 'number' && typeof m.max === 'number') have.max = Math.max(have.max, m.max);
+  }
+  for (const c of medias) if (c.required) c.required = variants.every((v) => v.medias.some((m) => m.role === c.role && m.required));
   return { params, medias };
 }
 function mergeFamilies(list) {
@@ -292,21 +354,44 @@ async function publicUrl(key, m) {
   const f = await localFile(m);
   const cache = readUrlCache();
   const ck = `${path.basename(f.abs)}:${fs.statSync(f.abs).size}`;
-  if (cache[ck]) return cache[ck];
+  // A link is trusted for a day (older entries, and the undated ones from before, are uploaded afresh): a link that
+  // has gone at Higgsfield would otherwise be sent again on every run.
+  if (cache[ck] && cache[ck].url && Date.now() - cache[ck].at < 20 * 60 * 60 * 1000) return cache[ck].url;
   const ct = mimeOf(f.abs);
   const slot = await fetchJson(`${BASE}/files/generate-upload-url`, { method: 'POST', headers: hdr(key), body: { content_type: ct } });
   if (!slot || !slot.upload_url || !slot.public_url) throw new ApiError('Higgsfield did not return an upload slot.');
   const put = await fetch(slot.upload_url, { method: 'PUT', body: fs.readFileSync(f.abs), headers: { 'Content-Type': ct, ...(slot.upload_headers || {}) } });
   if (!put.ok) throw new ApiError(`Upload to Higgsfield storage failed (HTTP ${put.status}).`);
-  cache[ck] = slot.public_url; fs.writeFileSync(URL_CACHE, JSON.stringify(cache, null, 1));
+  cache[ck] = { url: slot.public_url, at: Date.now() };
+  try { fs.writeFileSync(URL_CACHE, JSON.stringify(cache, null, 1)); } catch { /* the upload worked; only the note of it was not kept */ }
   return slot.public_url;
 }
 
+// A choice or a number the endpoint about to be used does not take: said plainly, with what it does take, before any
+// file is uploaded or anything is spent. (Kling O3 makes 4K from pictures but not from a reference clip.)
+function checkChoices(m, params, family, connected = 0) {
+  const name = (family && family.display_name) || m.display_name;
+  const how = family ? (connected ? ' with these inputs' : ' from a prompt alone') : '';
+  const label = (n) => n.replace(/_/g, ' ');
+  for (const p of m.params) {
+    const v = params[p.name];
+    if (v === undefined || v === null || v === '') continue;
+    if (Array.isArray(p.enum) && p.enum.length) {
+      const same = p.enum.find((e) => String(e).toLowerCase() === String(v).toLowerCase());
+      if (same === undefined) throw new ApiError(`${name} doesn't take ${label(p.name)} "${v}"${how}. It takes: ${p.enum.join(', ')}.`);
+      if (String(same) !== String(v)) params[p.name] = same; // "4K" held by the node, "4k" on this endpoint: sent in the endpoint's spelling
+    }
+    const n = Number(v);
+    if (!Array.isArray(p.enum) && /^(integer|number)/.test(String(p.type)) && Number.isFinite(n) && typeof p.min === 'number' && typeof p.max === 'number' && (n < p.min || n > p.max)) throw new ApiError(`${name} takes ${label(p.name)} from ${p.min} to ${p.max}${how}, not ${v}.`);
+  }
+}
 async function generate(key, model, params, medias, count, schemaModel, ctl) {
   if (schemaModel && schemaModel.variants) {
     await Promise.all(schemaModel.variants.map(ensureDocs));
+    const family = schemaModel;
     schemaModel = pickVariant(schemaModel, medias);
-  }
+    checkChoices(schemaModel, params, family, medias.length);
+  } else if (schemaModel) checkChoices(schemaModel, params);
   const slug = schemaModel ? schemaModel.slug : model.replace(PREFIX, '');
   const body = {};
   const known = schemaModel ? new Set(schemaModel.params.map((p) => p.name)) : null;
@@ -322,7 +407,16 @@ async function generate(key, model, params, medias, count, schemaModel, ctl) {
     }
     const urls = [];
     for (const it of items) urls.push(await publicUrl(key, it));
-    const slot = slots.find((s) => s.multi) || slots[0];
+    // An endpoint with a required single input and a list of the same kind (Kling 4.0 video edit: the clip to edit, plus
+    // reference clips) gets the first connection as the required one and the rest in the list.
+    const need = slots.find((s) => !s.multi && s.required), many = slots.find((s) => s.multi);
+    if (need && many) {
+      body[need.param] = urls[0];
+      const rest = urls.slice(1);
+      if (rest.length) body[many.param] = many.max ? rest.slice(0, many.max) : rest;
+      continue;
+    }
+    const slot = many || slots[0];
     body[slot.param] = slot.multi ? (slot.max ? urls.slice(0, slot.max) : urls) : urls[0];
   }
   if (schemaModel) {
@@ -342,6 +436,7 @@ async function generate(key, model, params, medias, count, schemaModel, ctl) {
   }
   return { jobs, errors };
 }
+const emptyDone = new Map(); // job id → polls that said "completed" with no file
 async function job(key, id) {
   const rid = id.replace(PREFIX, '');
   const j = await fetchJson(`${BASE}/requests/${encodeURIComponent(rid)}/status`, { headers: hdr(key), timeoutMs: 30000 });
@@ -350,7 +445,12 @@ async function job(key, id) {
   const audio = j.audio && (typeof j.audio === 'string' ? j.audio : j.audio.url);
   const url = images[0] || video || audio || null;
   let status = String(j.status || 'queued').toLowerCase();
-  if (status === 'completed' && !url) status = 'in_progress';
+  // "Completed" with no file yet: the link can follow a moment later, so wait a little, but not for ever.
+  if (status === 'completed' && !url) {
+    const n = (emptyDone.get(id) || 0) + 1; emptyDone.set(id, n);
+    if (n < 10) status = 'in_progress';
+    else { emptyDone.delete(id); return { id, status: 'failed', result_url: null, extra_urls: [], error: 'Higgsfield finished this run but returned no file Lepton can read.' }; }
+  } else emptyDone.delete(id);
   return { id, status, result_url: url, extra_urls: images.slice(1), error: j.error || null };
 }
 
@@ -366,20 +466,44 @@ async function cancel(key, id) {
 // Each model's page states its price in dollars: a starting figure with its unit (a second of video, an image), and
 // for most video models a line of rates by size ("480p: $0.0804; 720p: $0.1735…"), sometimes one line for runs with a
 // video handed in and one for runs without. The page is the same one the settings are read from, kept for a few days.
+//
+// Newer pages (Happy Wan, Kling 4.0 Flash, MiniMax H3…) leave that starting figure out. Two other places on the same
+// page still say what the model costs, and they are read in this order when the first is missing:
+//   the line of rates, when it is there ("480p $0.05; 720p $0.10; 1080p $0.20"), and
+//   the model's own entry in the page's list of models, which carries its lowest and highest rate and the unit.
 const PRICE_TTL = 3 * 24 * 3600 * 1000;
-function parsePrice(html) {
-  const p = /overview:\$R\[\d+\]=\{[^}]*?price:\$R\[\d+\]=\{amount:"([^"]+)",currency:"([^"]+)",unit:"([^"]+)"/.exec(html);
-  if (!p || !(Number(p[1]) > 0)) return null;
+const NO_PRICE_TTL = 6 * 3600 * 1000; // a page with no price is looked at again sooner: prices are often added a little after a model
+const PRICE_V = 2;                    // bump when the way prices are read changes, so kept answers are read again
+const RATE = /(\d{3,4}p|\d(?:\.\d)?k)\s*(?:[:=—–-]\s*)?\$([\d.]*\d)/gi;
+// This model's lowest and highest rate from the page's list of models: { min, max, currency, unit }, or null.
+function rangeOn(html, slug) {
+  const mark = `slug:"${slug}"`;
+  for (let i = html.indexOf(mark); i >= 0; i = html.indexOf(mark, i + mark.length)) {
+    const next = html.indexOf('slug:"', i + mark.length);
+    const part = html.slice(i, next < 0 ? i + 4000 : Math.min(next, i + 4000));
+    const r = /price_range:\$R\[\d+\]=\{min_amount:"([^"]+)",max_amount:"([^"]+)",currency:"([^"]+)",unit:"([^"]+)"/.exec(part);
+    if (r && Number(r[1]) > 0) return { min: Number(r[1]), max: Math.max(Number(r[1]), Number(r[2]) || 0), currency: r[3], unit: r[4] };
+  }
+  return null;
+}
+function parsePrice(html, slug = '') {
   const n = /pricing_description:"((?:[^"\\]|\\.)*)"/.exec(html);
   let note = ''; if (n) { try { note = JSON.parse(`"${n[1]}"`); } catch { note = n[1]; } }
-  return { amount: Number(p[1]), currency: p[2], unit: p[3], note };
+  const p = /overview:\$R\[\d+\]=\{[^}]*?price:\$R\[\d+\]=\{amount:"([^"]+)",currency:"([^"]+)",unit:"([^"]+)"/.exec(html);
+  if (p && Number(p[1]) > 0) return { amount: Number(p[1]), currency: p[2], unit: p[3], note };
+  const range = slug ? rangeOn(html, slug) : null;
+  const listed = [...note.matchAll(RATE)].map((m) => Number(m[2])).filter((v) => v > 0);
+  if (range) return { amount: range.min, max: range.max, currency: range.currency, unit: range.unit, note };
+  if (listed.length && /\bUSD\b|\$/.test(note)) return { amount: Math.min(...listed), max: Math.max(...listed), currency: 'USD', unit: /second|\bsec\b/i.test(note) ? 'second' : 'image', note };
+  return null;
 }
 async function pagePrice(slug) {
   const cache = readDocsCache(); const c = cache[slug];
-  if (c && c.priceAt && Date.now() - c.priceAt < PRICE_TTL) return c.price || null;
+  if (c && c.priceAt && c.pv === PRICE_V && Date.now() - c.priceAt < (c.price ? PRICE_TTL : NO_PRICE_TTL)) return c.price || null;
   try {
     const r = await fetch(`https://open.higgsfield.ai/models/${slug}/playground`, { headers: { 'User-Agent': 'Mozilla/5.0 Lepton' }, signal: AbortSignal.timeout(15000) });
-    if (r.ok) { cache[slug] = { ...(c || {}), price: parsePrice(await r.text()), priceAt: Date.now() }; writeDocsCache(); }
+    if (r.ok) { cache[slug] = { ...(c || {}), price: parsePrice(await r.text(), slug), priceAt: Date.now(), pv: PRICE_V }; writeDocsCache(); }
+    else if (c) { c.priceAt = Date.now() - NO_PRICE_TTL + 20 * 60 * 1000; c.pv = PRICE_V; } // not there just now: ask again in twenty minutes, not on every change to the node
   } catch { /* offline: whatever was known before stands */ }
   return (cache[slug] && cache[slug].price) || null;
 }
@@ -389,7 +513,16 @@ function ratesIn(note, withVideo) {
   const lines = text.split(/\n\s*-\s*/);
   if (lines.length > 1) { const mine = lines.find((l) => (withVideo ? /^with video/i : /^without video/i).test(l.trim())); if (mine) text = mine; }
   const out = {};
-  for (const m of text.matchAll(/(\d{3,4}p|\d(?:\.\d)?k)\s*:\s*\$([\d.]+\d)/gi)) out[m[1].toLowerCase()] = Number(m[2]);
+  for (const m of text.matchAll(RATE)) out[m[1].toLowerCase()] = Number(m[2]);
+  // Sizes named once and the rates given in the same order: "(480p / 720p / 1080p): input video $… / $… / $…; output video $0.068 / $0.14 / $0.28".
+  if (!Object.keys(out).length) {
+    const sizes = /\(\s*((?:\d{3,4}p|\d(?:\.\d)?k)(?:\s*\/\s*(?:\d{3,4}p|\d(?:\.\d)?k))+)\s*\)/i.exec(text);
+    const row = /output[^$;.]*((?:\$[\d.]*\d\s*\/\s*)+\$[\d.]*\d)/i.exec(text) || /((?:\$[\d.]*\d\s*\/\s*)+\$[\d.]*\d)/.exec(text);
+    if (sizes && row) {
+      const ks = sizes[1].split('/').map((x) => x.trim().toLowerCase()), vs = row[1].split('/').map((x) => Number(x.replace(/[^\d.]/g, '')));
+      if (ks.length === vs.length) ks.forEach((k, i) => { if (vs[i] > 0) out[k] = vs[i]; });
+    }
+  }
   return out;
 }
 async function price(key, model, ctx) {
@@ -405,6 +538,7 @@ async function price(key, model, ctx) {
   let lo = info.amount, hi = info.amount, approx = false; const said = [];
   if (rates[res] !== undefined) { lo = hi = rates[res]; said.push(/k$/.test(res) ? res.toUpperCase() : res); }
   else if (listed.length) { lo = Math.min(...listed); hi = Math.max(...listed); approx = hi > lo; }
+  else if (info.max > info.amount) { hi = info.max; approx = true; } // only the lowest and highest rate are published
   else if (res || val('quality')) approx = true; // one starting figure for a model with sizes: the least it can cost
   if (/sec/i.test(info.unit)) {
     const secs = parseFloat(val('duration'));
@@ -432,5 +566,5 @@ module.exports = {
   keyHint: (k) => `${k.slice(0, 6)}…${k.slice(-4)}`,
   verify, listModels, schema, generate, job,
   accepts: { image: true, video: true, audio: true },
-  _test: { mergeFamilies, pickVariant, familyOf, fetchModelDocs, parseSampleValues, paramsFromSample, parseParamTable },
+  _test: { mergeFamilies, pickVariant, familyOf, fetchModelDocs, parseSampleValues, paramsFromSample, parseParamTable, parsePrice, ratesIn, rangeOn, unionOf, checkChoices, pageSchema, withPageSchema, addSampleMedia, parseSampleInputs, mediaRolesFor },
 };

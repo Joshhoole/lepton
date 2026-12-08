@@ -74,6 +74,8 @@ function syncTools() {
 }
 function undo() { if (job && job.strokes.length) { job.strokes.pop(); redraw(); syncTools(); } }
 function close() { root.hidden = true; job = null; drawing = null; ctx.clearRect(0, 0, canvas.width, canvas.height); }
+let saving = false; // one save at a time, and no closing under it
+const cancel = () => { if (!saving) close(); };
 
 // A picture still on a provider's server is read through the local server, so the canvas can be saved afterwards.
 const readable = (url) => (/^https?:\/\//.test(url) ? `/api/fetch?url=${encodeURIComponent(url)}` : url);
@@ -88,7 +90,8 @@ export async function openMarkup({ url, name = '', sourceId = null }) {
   root.hidden = false; redraw(); syncTools();
 }
 async function saveMarkup() {
-  if (!job || !job.strokes.length) return;
+  if (saving || !job || !job.strokes.length) return;
+  saving = true;
   const btn = $('#markup-save'); btn.disabled = true; btn.textContent = 'Saving…';
   try {
     const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.92));
@@ -103,7 +106,7 @@ async function saveMarkup() {
     close();
     toast('Added the marked-up image to the board. Connect it to a model as a reference.', 'ok');
   } catch (e) { toast(e.message, 'err'); }
-  finally { btn.textContent = 'Add to board'; if (job) syncTools(); }
+  finally { saving = false; btn.textContent = 'Add to board'; if (job) syncTools(); }
 }
 
 // ---------- toolbar ----------
@@ -116,13 +119,13 @@ root.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', 
 root.querySelectorAll('[data-size]').forEach((b) => b.addEventListener('click', () => { if (job) { job.size = b.dataset.size; syncTools(); } }));
 $('#markup-undo').addEventListener('click', undo);
 $('#markup-clear').addEventListener('click', () => { if (job) { job.strokes = []; redraw(); syncTools(); } });
-$('#markup-cancel').addEventListener('click', close);
+$('#markup-cancel').addEventListener('click', cancel);
 $('#markup-save').addEventListener('click', saveMarkup);
 // The editor owns the keyboard while it is open: nothing behind it should react.
 window.addEventListener('keydown', (e) => {
   if (root.hidden) return;
   e.stopImmediatePropagation();
-  if (e.key === 'Escape') { e.preventDefault(); close(); }
+  if (e.key === 'Escape') { e.preventDefault(); cancel(); }
   else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
   else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveMarkup(); }
 }, true);

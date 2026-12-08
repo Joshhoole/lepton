@@ -1,6 +1,6 @@
 // Compare node: two images or videos, A and B, under a slider, side by side, overlaid, or as a difference.
-import { state, bus, incoming, outgoing, save, isGen, nameOf } from './state.js';
-import { nodeEl, renderEdges } from './canvas.js';
+import { state, bus, incoming, incomingRaw, outgoing, save, isGen, nameOf } from './state.js';
+import { renderEdges } from './canvas.js';
 
 const MODES = [['slider', 'Slider'], ['side', 'Side by side'], ['overlay', 'Overlay'], ['diff', 'Difference']];
 const ICON = {
@@ -179,7 +179,7 @@ function describe(node, v) {
 }
 
 function swapInputs(node) {
-  const a = incoming(node.id, 'a'), b = incoming(node.id, 'b');
+  const a = incomingRaw(node.id, 'a'), b = incomingRaw(node.id, 'b'); // the strands as drawn: a side fed through a Link out moves too
   if (!a.length && !b.length) return;
   for (const e of a) e.toPort = 'b';
   for (const e of b) e.toPort = 'a';
@@ -190,6 +190,7 @@ const compareNodesFedBy = (id) => outgoing(id).map((e) => state.nodes[e.to]).fil
 bus.on('edge:add', (e) => { const n = state.nodes[e.to]; if (n && n.type === 'compare') sync(n); });
 bus.on('edge:remove', (e) => { const n = state.nodes[e.to]; if (n && n.type === 'compare') sync(n); });
 bus.on('edge:refresh', (e) => { const n = state.nodes[e.to]; if (n && n.type === 'compare') sync(n); });
+bus.on('edges:reorder', ({ id }) => { const n = state.nodes[id]; if (n && n.type === 'compare') sync(n); }); // a swap undone or redone
 bus.on('results', (id) => compareNodesFedBy(id).forEach(sync));
 bus.on('status', (id) => compareNodesFedBy(id).forEach(sync));
 bus.on('node:remove', (n) => views.delete(n.id));

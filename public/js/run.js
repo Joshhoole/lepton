@@ -1,7 +1,7 @@
 // Execution engine: resolves a generator node's inputs, submits jobs, polls them, and cascades upstream.
 import { state, bus, incoming, outgoing, isGen, isLLM, isRunnable, save, NODE_TYPES } from './state.js';
 import { api } from './api.js';
-import { loadSchema, schemaParam, soundParam, soundOn, AUTO, isAspectParam, resolveAuto } from './models.js';
+import { loadSchema, schemaParam, soundParam, soundOn, AUTO, isAspectParam, resolveAuto, fitParams } from './models.js';
 import { splitPrompts } from './split.js';
 import { resolveMentions } from './mentions.js';
 import { joinPieces, recomputeCombine } from './combine.js';
@@ -246,6 +246,17 @@ export async function batchItems(node, cascade) {
   return items;
 }
 
+// A text model's settings as that model takes them today: nothing it does not list, no choice it does not offer.
+// If its settings cannot be read the stored ones go as they are, and the provider has the last word.
+async function textParams(node) {
+  const raw = node.data.params || {};
+  let schema; try { schema = await loadSchema(node.data.model); } catch { return raw; }
+  const params = {};
+  for (const [k, v] of Object.entries(raw)) if (schemaParam(schema, k) && v !== undefined && v !== null && v !== '') params[k] = v;
+  fitParams(schema, params);
+  return params;
+}
+
 async function executeLLM(node, cascade) {
   if (!node.data.model) throw new Error('Connect an API key with a text model (Anthropic, Google or OpenAI) in Settings first.');
   const { text: prompt } = await promptText(node, cascade);
@@ -266,7 +277,7 @@ async function executeLLM(node, cascade) {
   if (!instructions && !prompt && !medias.length) throw new Error('Tell the model what to do, or connect a prompt or some media.');
   node.data.status = 'running'; node.data.error = null;
   bus.emit('status', node.id);
-  const r = await api.complete(node.data.model, { system: numbered(system), instructions: numbered(instructions), prompt: numbered(prompt), medias, skills, params: node.data.params || {} });
+  const r = await api.complete(node.data.model, { system: numbered(system), instructions: numbered(instructions), prompt: numbered(prompt), medias, skills, params: await textParams(node) });
   node.data.pendingJob = r.jobId;
   save(true);
   if (stopping.has(node.id)) await settleStop(node);
@@ -310,7 +321,7 @@ async function executeTemplate(node, cascade) {
   if (spec.instruction) lines.push('', spec.instruction);
   node.data.status = 'running'; node.data.error = null;
   bus.emit('status', node.id);
-  const r = await api.complete(node.data.model, { system: spec.system, instructions: lines.join('\n'), prompt: '', medias, params: node.data.params || {} });
+  const r = await api.complete(node.data.model, { system: spec.system, instructions: lines.join('\n'), prompt: '', medias, params: await textParams(node) });
   node.data.pendingJob = r.jobId;
   save(true);
   if (stopping.has(node.id)) await settleStop(node);
@@ -339,7 +350,7 @@ async function finishLLM(node, tidy) {
 
 async function execute(node, cascade) {
   if (!node.data.model) throw new Error('Connect an API key in Settings first.');
-  const schema = node.data.schema || await loadSchema(node.data.model);
+  const schema = await loadSchema(node.data.model); // always the chosen model's own settings, never a copy left on the node
   // Prompt: one, or a whole list when a Prompt batch's "All prompts" port is connected (other linked text goes in front of each).
   const pt = await promptText(node, cascade, 'prompt', { expand: true });
   const noText = node.type === 'audio' && !schemaParam(schema, 'prompt'); // a model that takes a recording, not words
@@ -354,6 +365,7 @@ async function execute(node, cascade) {
   const medias = [];
   const roleFor = { refs: 'image', start: 'start_image', end: 'end_image', vrefs: 'video', arefs: 'audio' };
   for (const [port, role] of Object.entries(roleFor)) {
+    if (Array.isArray(schema.medias) && !schema.medias.some((m) => m.role === role)) continue; // an input this model does not take is not sent, even if a line is still connected
     for (const e of incoming(node.id, port)) {
       const src = state.nodes[e.from]; if (!src) continue;
       const m = await mediaRef(src, cascade);
@@ -369,6 +381,7 @@ async function execute(node, cascade) {
   // Params: only what the schema knows about
   const params = {};
   for (const [k, v] of Object.entries(node.data.params || {})) if (schemaParam(schema, k) && v !== undefined && v !== null && v !== '') params[k] = v;
+  fitParams(schema, params); // nothing the model does not offer is sent, even from a node that has not been opened since its list changed
   // "Auto" aspect ratio: read the prompt, else match a connected image, else the model default. Read per prompt, so a
   // list of prompts can mix portrait and landscape; the label shows the ratio only when every prompt agrees.
   node.data.autoRatio = null;

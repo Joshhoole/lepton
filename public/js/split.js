@@ -9,7 +9,9 @@ export const SPLIT_MODES = [
   { id: 'custom', label: 'Custom separator' },
 ];
 
-const NUMBERED = /^\s*(?:[*_#>\-]+\s*)?(?:prompt|shot|scene|option|variation|image|video|clip|frame)?\s*#?\s*(\d{1,3})\s*[.):\-–—]\s*(?:\*\*)?/i;
+// A list number: "1.", "2)", "Shot 3:", "4 -". Not a figure that only starts a line of prose: "16:9 framing",
+// "3-point lighting", "2.5D render" (a colon or dash must be followed by a space, a full stop or bracket not by a digit).
+const NUMBERED = /^\s*(?:[*_#>\-]+\s*)?(?:prompt|shot|scene|option|variation|image|video|clip|frame)?\s*#?\s*(\d{1,3})\s*(?:[.)](?!\d)|[:\-–—](?=\s|\*\*|$))\s*(?:\*\*)?/i;
 const HEADING = /^\s*#{1,6}\s+/;
 const BULLET = /^\s*(?:[-*•]|\d+\.)\s+/;
 const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,}|={3,})\s*$/;
@@ -22,10 +24,17 @@ function clean(s) {
   const paras = t.split(/\n\s*\n/);
   while (paras.length > 1 && paras[paras.length - 1].trim().length < 200 && FILLER.test(paras[paras.length - 1].trim())) paras.pop();
   t = paras.join('\n\n');
-  t = t.replace(/^\*\*(.+?)\*\*:?\s*/, (m, a) => (t.length > a.length + 6 ? '' : a)); // bold label at the start
+  // A bold label at the start ("**Shot 1:** …", "**Wide** — …", a bold line of its own) goes; bold words that simply
+  // open the sentence ("**A red fox** runs…") are part of the prompt and stay, and so does a prompt that is all bold.
+  t = t.replace(/^\*\*(.+?)\*\*(:|[ \t]*[-–—](?=\s)|[ \t]*\n)?\s*/, (m, a, sep) => {
+    if (t.length <= a.length + 6) return a;
+    return sep !== undefined || /[:\-–—]$/.test(a.trim()) ? '' : a + m.slice(a.length + 4);
+  });
   t = t.replace(/^(?:prompt|shot|scene|option|variation)\s*#?\d*\s*[:\-–—]\s*/i, '');
   t = t.replace(/\*\*/g, '');                                            // stray bold markers
-  t = t.replace(/^["“'`]+|["”'`]+$/g, '');
+  // Quote marks around the whole prompt go. A quote at one end only is speech inside the prompt ('… says "We're late."').
+  const q = /^(["“'`])([\s\S]*)(["”'`])$/.exec(t);
+  if (q && !/["“”]/.test(q[2]) && (q[1] === q[3] || (q[1] === '“' && q[3] === '”'))) t = q[2];
   return t.trim();
 }
 const dedupe = (items) => items.map(clean).filter((t) => t.length > 0);

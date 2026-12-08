@@ -36,11 +36,19 @@ async function fetchJson(url, { method = 'GET', headers = {}, body, timeoutMs = 
     throw new ApiError(e.name === 'AbortError' ? 'The request timed out' : `Network error: ${e.message}`, { code: 'NETWORK' });
   }
   clearTimeout(t);
+  // The answer has started; reading the rest of it has a limit too (a provider that sends the first line and then
+  // stalls used to hold a run for ever). A file being fetched whole (`raw`) gets ten minutes, anything else the same
+  // time again.
+  const t2 = setTimeout(() => ctrl.abort(), raw ? Math.max(timeoutMs, 10 * 60 * 1000) : timeoutMs);
   if (raw) {
-    if (!r.ok) throw new ApiError(await describeError(r), { code: authCode(r.status), status: r.status });
+    if (!r.ok) { try { throw new ApiError(await describeError(r), { code: authCode(r.status), status: r.status }); } finally { clearTimeout(t2); } }
+    if (typeof t2.unref === 'function') t2.unref(); // the caller reads the file; the limit stays on without holding the app open
     return r;
   }
-  const text = await r.text();
+  let text;
+  try { text = await r.text(); }
+  catch (e) { throw new ApiError(e.name === 'AbortError' ? 'The request timed out' : `Network error: ${e.message}`, { code: 'NETWORK' }); }
+  finally { clearTimeout(t2); }
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!r.ok) throw new ApiError(errorMessage(r.status, data), { code: authCode(r.status), status: r.status });
@@ -99,6 +107,8 @@ async function localFile(m, downloadHeaders = {}) {
   if (url) {
     const name = `remote-${crypto.createHash('sha1').update(url).digest('hex').slice(0, 12)}${path.extname(new URL(url).pathname) || ''}`;
     let abs = path.join(UPLOADS, name);
+    // An address with no ending in it is saved under the ending its type gives: look for that copy before fetching again.
+    if (!path.extname(abs)) { const kept = Object.values(EXT_FOR).map((e) => abs + e).find((f) => fs.existsSync(f)); if (kept) abs = kept; }
     if (!fs.existsSync(abs)) {
       const r = await fetchJson(url, { raw: true, headers: downloadHeaders, timeoutMs: 120000 });
       const buf = Buffer.from(await r.arrayBuffer());

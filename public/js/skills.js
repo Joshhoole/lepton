@@ -1,6 +1,6 @@
 // Skills: installed folders of knowledge (SKILL.md + reference files). The sidebar installs, edits and removes them;
 // a Skill node puts one on the canvas; LLM nodes read whatever skills are connected to their Skills input.
-import { state, bus, save, addNode, select } from './state.js';
+import { state, bus, addNode, select } from './state.js';
 import { nodeEl, renderEdges, viewportCenterWorld } from './canvas.js';
 import { api } from './api.js';
 
@@ -27,7 +27,7 @@ export let installed = []; let root = '';
 let loaded = null; let ready = false; // ready: the installed list has arrived at least once
 export async function loadSkills(force = false) {
   if (loaded && !force) return loaded;
-  loaded = api.skills().then((r) => { installed = r.skills || []; root = r.root || ''; ready = true; const inp = $('#skills-root'); if (inp && document.activeElement !== inp) inp.value = root; bus.emit('skills:changed'); return installed; }).catch(() => { installed = []; return installed; });
+  loaded = api.skills().then((r) => { installed = r.skills || []; root = r.root || ''; ready = true; const inp = $('#skills-root'); if (inp && document.activeElement !== inp) inp.value = root; bus.emit('skills:changed'); return installed; }).catch(() => installed); // a refresh that fails keeps the list it had
   return loaded;
 }
 export const skillById = (id) => installed.find((s) => s.id === id) || null;
@@ -47,12 +47,12 @@ export async function installFiles(files, { at = null, quiet = false } = {}) {
   const rest = list.filter((f) => !ZIP_EXT.test(f.name));
   if (rest.length) {
     const texts = [];
-    for (const f of rest) { const p = f.webkitRelativePath || f.name; if (TEXT_EXT.test(p) && f.size <= 2 * 1024 * 1024) texts.push({ path: p, text: await readText(f) }); }
+    for (const f of rest) { const p = f.webkitRelativePath || f.name; if (TEXT_EXT.test(p) && f.size <= 2 * 1024 * 1024) try { texts.push({ path: p, text: await readText(f) }); } catch { toast(`${f.name} could not be read.`, 'err'); } }
     // A picked folder may hold several skills (one per SKILL.md): install each on its own.
     const groups = new Map();
     for (const t of texts) {
-      const m = /^(.*?)SKILL\.md$/i.exec(t.path);
-      if (m) groups.set(m[1], groups.get(m[1]) || []);
+      const m = /^(.*\/)?SKILL\.md$/i.exec(t.path); // the file itself, not any name that ends in "skill.md"
+      if (m) groups.set(m[1] || '', groups.get(m[1] || '') || []);
     }
     if (!groups.size) { if (texts.length) try { results.push(await api.skillInstall(texts)); } catch (e) { toast(e.message, 'err'); } }
     else for (const [prefix] of groups) { const mine = texts.filter((t) => t.path.startsWith(prefix) && ![...groups.keys()].some((o) => o !== prefix && o.startsWith(prefix) && t.path.startsWith(o))); try { results.push(await api.skillInstall(mine)); } catch (e) { toast(`${prefix || 'skill'}: ${e.message}`, 'err'); } }
@@ -183,23 +183,24 @@ async function openEditor(id) {
     }
   };
   const addFiles = btn('btn small', `${ICON.plus}<span>Add files…</span>`, 'Text files only', () => pick('.md,.markdown,.txt,.json,.yaml,.yml,.csv,.xml,.html,.rst,.toml', false, async (fs) => {
-    if (!editing.id) { toast('Save the skill first, then add files.'); return; }
-    for (const f of fs) { try { const r = await api.skillFile({ id: editing.id, path: `references/${f.name}`, text: await readText(f) }); editing.files = r.files; } catch (e) { toast(`${f.name}: ${e.message}`, 'err'); } }
-    renderFiles(); toast(`Added ${fs.length} file${fs.length === 1 ? '' : 's'}.`, 'ok');
+    const cur = editing; if (!cur) return; // the editor can be closed while files are still being read
+    if (!cur.id) { toast('Save the skill first, then add files.'); return; }
+    for (const f of fs) { try { const r = await api.skillFile({ id: cur.id, path: `references/${f.name}`, text: await readText(f) }); cur.files = r.files; } catch (e) { toast(`${f.name}: ${e.message}`, 'err'); } }
+    if (editing === cur) renderFiles(); toast(`Added ${fs.length} file${fs.length === 1 ? '' : 's'}.`, 'ok');
   }));
   filesHead.appendChild(addFiles);
   editor.append(filesHead, filesBox); renderFiles();
   const foot = el('div', 'skills-editor-foot');
   const saveBtn = btn('btn primary', 'Save', '', async () => {
     const nm = name.value.trim(); if (!nm) { toast('Give the skill a name.'); name.focus(); return; }
+    const cur = editing; if (!cur) return; // Done can close the editor while the save is still on its way
     try {
-      if (editing.id) { await api.skillUpdate({ id: editing.id, name: nm, description: desc.value.trim(), body: body.value }); toast('Saved.', 'ok'); }
+      if (cur.id) { await api.skillUpdate({ id: cur.id, name: nm, description: desc.value.trim(), body: body.value }); toast('Saved.', 'ok'); }
       else {
         const r = await api.skillInstall([{ path: 'SKILL.md', text: `---\nname: ${nm}\ndescription: ${desc.value.trim().replace(/\n/g, ' ')}\n---\n\n${body.value.trim()}\n` }], false);
-        editing.id = r.skill.id; editing.files = r.skill.files; head.querySelector('h3').textContent = 'Edit skill'; renderFiles(); toast(`Created "${r.skill.name}". You can add reference files now.`, 'ok');
+        cur.id = r.skill.id; cur.files = r.skill.files; if (editing === cur) { head.querySelector('h3').textContent = 'Edit skill'; renderFiles(); } toast(`Created "${r.skill.name}". You can add reference files now.`, 'ok');
       }
-      await loadSkills(true); refreshNodesFor(editing.id);
-      if (editing.id && (editing.files || []).length <= 1 && !body.value.trim()) return;
+      await loadSkills(true); refreshNodesFor(cur.id);
     } catch (e) { toast(e.message, 'err'); }
   });
   foot.append(saveBtn, btn('btn', 'Done', '', closeEditor));

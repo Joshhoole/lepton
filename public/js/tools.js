@@ -36,7 +36,7 @@ function strokeEl(s) {
 }
 export function renderInk() { ink.replaceChildren(...(state.strokes || []).map(strokeEl)); }
 bus.on('strokes', renderInk);
-bus.on('board:mounted', renderInk);
+bus.on('board:mounted', () => { renderInk(); if (tool === 'pen') renderOptions(); }); // "Clear all" follows the board that was opened
 
 // Drop samples that add nothing: a point stays only if it bends the line by more than `eps`.
 function simplify(points, eps) {
@@ -153,7 +153,6 @@ export function setTool(next) {
   document.querySelectorAll('.dock-btn[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === tool));
   renderOptions();
 }
-export const currentTool = () => tool;
 function renderOptions() {
   opts.innerHTML = ''; opts.hidden = tool === 'select';
   if (tool === 'select') return;

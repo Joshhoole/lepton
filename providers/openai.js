@@ -13,11 +13,16 @@ const LLM_ORDER = ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6', 'gpt-5.6-terra', 'gp
 function classify(id) {
   if (/^gpt-image/.test(id)) return 'image';
   if (/^sora/.test(id)) return 'video';
-  if (/^(gpt-6|gpt-5|gpt-4\.1|gpt-4o|o3|o4)/.test(id) && !/realtime|audio|transcribe|tts|search|image|embedding|codex|instruct|moderation|preview-\d{4}/.test(id)) return 'llm';
+  if (/^(gpt-6|gpt-5|gpt-4\.1|gpt-4o|o3|o4)/.test(id) && !/realtime|audio|transcribe|tts|search|deep-research|image|embedding|codex|instruct|moderation|preview-\d{4}/.test(id)) return 'llm'; // deep research needs tools a plain request does not carry
   return null;
 }
 const nice = (id) => id.replace(/^gpt-image-/, 'GPT Image ').replace(/^sora-/, 'Sora ').replace(/^gpt-/, 'GPT-').replace(/-(\w)/g, (m, c) => ' ' + c.toUpperCase());
 
+// What OpenAI documents (developers.openai.com/api/docs/guides/image-generation, read 2026-12-08): Sunburst and Flare
+// (GPT Image 2.5 and 2.6) add the "xhigh" and "max" qualities; GPT Image 2 stops at "high".
+const imageQualities = (id) => (/^gpt-image-2\.\d/.test(id) ? ['auto', 'low', 'medium', 'high', 'xhigh', 'max'] : ['auto', 'low', 'medium', 'high']);
+// Reasoning models (the o series, GPT-5 and later) take no temperature, so they have no Temperature control and none is sent.
+const takesTemperature = (id) => /^gpt-4/.test(id);
 function toModel(id) {
   const type = classify(id);
   if (!type) return null;
@@ -26,7 +31,7 @@ function toModel(id) {
     return { ...base, params: [
       P('prompt', 'string', null, null, { required: true }),
       P('size', 'string', 'auto', IMAGE_SIZES),
-      P('quality', 'string', 'auto', ['auto', 'low', 'medium', 'high']),
+      P('quality', 'string', 'auto', imageQualities(id), { labels: { xhigh: 'Extra high', max: 'Max' } }),
       P('background', 'string', 'auto', ['auto', 'opaque', 'transparent']),
       P('output_format', 'string', 'png', ['png', 'jpeg', 'webp']),
       P('image_urls', 'array[string]', null, null, { maxItems: 16 }),
@@ -42,7 +47,7 @@ function toModel(id) {
   }
   return { ...base, params: [
     P('prompt', 'string', null, null, { required: true }),
-    P('temperature', 'number', 1, null, { min: 0, max: 2 }),
+    ...(takesTemperature(id) ? [P('temperature', 'number', 1, null, { min: 0, max: 2 })] : []),
     P('image_urls', 'array[string]', null), P('audio_urls', 'array[string]', null),
   ], medias: [{ role: 'image', param: 'image_urls', multi: true }, { role: 'audio', param: 'audio_urls', multi: true }] };
 }
@@ -67,6 +72,9 @@ async function generate(key, model, params, medias, count, _schema, ctl) {
   const common = { model: id, prompt: params.prompt || '', n: 1 };
   for (const k of ['size', 'quality', 'background', 'output_format']) if (params[k] && params[k] !== 'auto') common[k] = params[k];
   if (params.size === 'auto' || !params.size) delete common.size;
+  // A quality left on the node from a model that has more of them: this model's own choice is used instead.
+  if (common.quality && !imageQualities(id).includes(common.quality)) delete common.quality;
+  if (common.background === 'transparent' && common.output_format === 'jpeg') throw new ApiError('A transparent background needs PNG or WebP. Change Format, or set Background to Auto.');
   const call = async () => {
     if (refs.length) {
       const form = new FormData();
@@ -161,7 +169,7 @@ async function complete(key, model, { system, instructions, prompt, medias = [],
   if (!content.length) content.push({ type: 'input_text', text: 'Describe the input.' });
   const body = { model: id, input: [...past, { role: 'user', content }] };
   if (system) body.instructions = system;
-  if (params.temperature !== undefined && !/^o\d|gpt-5/.test(id)) body.temperature = Number(params.temperature);
+  if (params.temperature !== undefined && params.temperature !== '' && takesTemperature(id)) body.temperature = Number(params.temperature);
   const r = await fetchJson(`${BASE}/responses`, { method: 'POST', headers: hdr(key), body, timeoutMs: 300000 });
   let text = r.output_text;
   if (!text) text = (r.output || []).flatMap((o) => o.content || []).filter((c) => c.type === 'output_text').map((c) => c.text).join('').trim();
@@ -197,13 +205,15 @@ async function price(key, model, ctx) {
     const secs = Number(params.duration) || 8;
     return { usd: rate.sec * secs, basis: `${secs} s at $${rate.sec} a second` };
   }
-  const qs = !params.quality || params.quality === 'auto' ? ['low', 'medium', 'high'] : [params.quality];
+  // The two qualities above "high" have no published figure; they cost at least what "high" does, so that is shown as "from".
+  const over = params.quality === 'xhigh' || params.quality === 'max';
+  const qs = !params.quality || params.quality === 'auto' ? ['low', 'medium', 'high'] : over ? ['high'] : [params.quality];
   const ss = !params.size || params.size === 'auto' ? ['1024x1024', '1024x1536'] : [params.size];
   const found = []; for (const q of qs) for (const s of ss) { const v = imageGuide(id, q, s); if (v !== null) found.push(v); }
   if (!found.length) return null;
   const lo = Math.min(...found), hi = Math.max(...found);
-  const said = [qs.length === 1 ? `${qs[0]} quality` : 'any quality', ss.length === 1 ? ss[0].replace('x', ' × ') : 'any size'].join(', ');
-  return { usd: lo, ...(hi > lo ? { usdMax: hi } : {}), approx: true, basis: said, rate: 'Billed by the token, so this is a guide. The real figure is recorded when the picture arrives.' };
+  const said = [over ? `${params.quality === 'max' ? 'max' : 'extra high'} quality` : qs.length === 1 ? `${qs[0]} quality` : 'any quality', ss.length === 1 ? ss[0].replace('x', ' × ') : 'any size'].join(', ');
+  return { usd: lo, ...(hi > lo && !over ? { usdMax: hi } : {}), approx: true, ...(over ? { from: true } : {}), basis: said, rate: 'Billed by the token, so this is a guide. The real figure is recorded when the picture arrives.' };
 }
 
 module.exports = {

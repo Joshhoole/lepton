@@ -89,13 +89,18 @@ export function clip(url, attrs = {}, onInfo = null) {
   return v;
 }
 // Play while the pointer is over `target`; a little after it leaves, go back to the still and let go of the file.
+// A target that is given a new clip (a frame that is drawn again) drops the listeners for the clip it had, so one
+// hover never plays clips that are no longer on the page.
+const hovers = new WeakMap();
 export function hoverPlay(target, v) {
+  hovers.get(target)?.abort();
+  const ac = new AbortController(); hovers.set(target, ac);
   let timer = 0;
-  target.addEventListener('pointerenter', () => { clearTimeout(timer); v.play().catch(() => {}); });
+  target.addEventListener('pointerenter', () => { clearTimeout(timer); v.play().catch(() => {}); }, { signal: ac.signal });
   target.addEventListener('pointerleave', () => {
     v.pause(); clearTimeout(timer);
     timer = setTimeout(() => { if (v.isConnected && v.paused && v.poster) rest(v); }, 4000);
-  });
+  }, { signal: ac.signal });
 }
 // Back to the still, with the file let go of. Taking the address away and putting it back is what makes the browser
 // drop what it had loaded; with nothing preloaded, it is fetched again only when the clip is next played.

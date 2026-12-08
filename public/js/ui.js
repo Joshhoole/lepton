@@ -1,8 +1,8 @@
 // Chrome: dock, quick add, context menus, lightbox, settings, toasts, status pill, shortcuts.
 import { state, bus, addNode, removeNodes, removeEdge, select, clearSelection, save, exportBoard, applyBoard, isGen, isLLM, isRunnable, uid, addEdge, getPorts, nameOf, renameNode } from './state.js';
-import { applyView, zoomTo, zoomAt, fitToView, viewportCenterWorld, screenToWorld, isTyping, nodeEl, renderEdges, isMediaFile } from './canvas.js';
+import { applyView, zoomTo, fitToView, viewportCenterWorld, screenToWorld, isTyping, nodeEl, renderEdges, isMediaFile } from './canvas.js';
 import { mountAll, ICONS, completed, refreshMedia } from './nodes.js';
-import { runNode, stopNode, isRunning, canStop } from './run.js';
+import { runNode, stopNode, isRunning, canStop, resumeAll } from './run.js';
 import { selectedFiles, downloadSelection } from './download.js';
 import { serialize, instantiate, boundsOf, textOf, CLIP_TYPE } from './clipboard.js';
 import { installed as installedSkills, loadSkills, addSkillNode, toggleSkillsPanel } from './skills.js';
@@ -111,7 +111,7 @@ function renderProviders() {
       const confirm = el('div', 'confirm'); confirm.hidden = true;
       const yes = el('button', 'btn danger', 'Remove'); const no = el('button', 'btn', 'Keep');
       confirm.append(el('span', '', `Remove the saved ${escapeHtml(p.name)} key from this computer?`), yes, no); card.appendChild(confirm);
-      change.addEventListener('click', () => { editing.add(p.id); renderProviders(); card.querySelector('input')?.focus(); });
+      change.addEventListener('click', () => { editing.add(p.id); renderProviders(); $('#providers').querySelector(`.provider[data-provider="${p.id}"] input`)?.focus(); }); // the card was just rebuilt: focus goes to the new one
       remove.addEventListener('click', () => { confirm.hidden = false; btns.hidden = true; });
       no.addEventListener('click', () => { confirm.hidden = true; btns.hidden = false; });
       yes.addEventListener('click', async () => {
@@ -386,7 +386,10 @@ export function showCtx(x, y, items) {
     if (it === '-') { ctx.appendChild(document.createElement('hr')); continue; }
     const b = document.createElement('button');
     if (it.danger) b.classList.add('danger');
-    b.innerHTML = `${it.icon ? `<span style="width:16px;height:16px;display:grid;place-items:center">${it.icon}</span>` : ''}<span>${it.label}</span>${it.key ? `<small>${it.key}</small>` : ''}`;
+    // Names typed by the user end up in labels, so they go in as text, never as markup.
+    if (it.icon) { const ic = document.createElement('span'); ic.style.cssText = 'width:16px;height:16px;display:grid;place-items:center'; ic.innerHTML = it.icon; b.appendChild(ic); }
+    const lab = document.createElement('span'); lab.textContent = it.label; b.appendChild(lab);
+    if (it.key) { const k = document.createElement('small'); k.textContent = it.key; b.appendChild(k); }
     b.addEventListener('click', () => { hideCtx(); it.run(); });
     ctx.appendChild(b);
   }
@@ -397,6 +400,8 @@ export function showCtx(x, y, items) {
 }
 export function hideCtx() { ctx.hidden = true; }
 bus.on('ctx:show', ({ x, y, items }) => showCtx(x, y, items));
+// The browser's own store is full or switched off: work on screen is no longer kept across a reload.
+bus.on('save:failed', () => toast('Lepton could not keep this board in the browser. Save it as a project so nothing is lost.', 'err'));
 window.addEventListener('pointerdown', (e) => { if (!ctx.contains(e.target)) hideCtx(); }, true);
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCtx(); });
 
@@ -900,7 +905,10 @@ $('#board-file').addEventListener('change', async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try {
     const d = JSON.parse(await f.text());
-    applyBoard(d); mountAll(); applyView(); bus.emit('groups:render'); $('#board-name').textContent = state.name; save(); settings.hidden = true; fitToView(); toast('Board imported.', 'ok');
+    if (!d || typeof d !== 'object' || Array.isArray(d) || !d.nodes || typeof d.nodes !== 'object') throw new Error('that file is not a Lepton board');
+    applyBoard({ ...d, project: null }); // a board file is never tied to a project folder
+    mountAll(); applyView(); bus.emit('groups:render'); $('#board-name').textContent = state.name; $('#empty').hidden = Object.keys(state.nodes).length > 0;
+    save(); bus.emit('project'); resumeAll(); settings.hidden = true; fitToView(); toast('Board imported.', 'ok');
   } catch (err) { toast(`Couldn't import: ${err.message}`, 'err'); }
 });
 $('#btn-clear').addEventListener('click', () => { $('#clear-confirm').hidden = false; });

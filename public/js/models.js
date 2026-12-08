@@ -20,7 +20,7 @@ export const HIDDEN_PARAMS = new Set([
   'sync_mode', 'enable_safety_checker', 'safety_tolerance', 'limit_generations', 'enable_web_search', 'auto_fix', 'prompt_optimizer', 'enable_prompt_expansion', 'num_images', 'max_images', 'num_frames', 'thinking_level',
 ]);
 export const MAIN_PARAMS = {
-  image: ['aspect_ratio', 'image_size', 'size', 'resolution', 'quality', 'background'],
+  image: ['aspect_ratio', 'image_size', 'size', 'resolution', 'quality', 'background', 'n'], // n: how many pictures one request makes (Wan 2.7 Image: 1 to 4)
   video: ['aspect_ratio', 'size', 'resolution', 'quality', 'mode', 'duration'],
   audio: ['voice', 'stability', 'similarity_boost', 'style', 'speed', 'language_code', 'temperature'],
   llm: [],
@@ -35,6 +35,7 @@ const LABELS = {
   image_weight: 'Image weight', style_strength: 'Style strength', background_color: 'Background', prompt_extend_mode: 'Extend mode',
   image_size: 'Size', size: 'Size', temperature: 'Temperature',
   voice: 'Voice', stability: 'Stability', similarity_boost: 'Similarity', speed: 'Speed', language_code: 'Language',
+  reference_task_type: 'Connected video', n: 'Images',
 };
 const VALUE_LABELS = {
   std: 'Standard', pro: 'Pro', fast: 'Fast', basic: 'Basic', high: 'High', medium: 'Medium', low: 'Low', ultra: 'Ultra', auto: 'Auto',
@@ -49,24 +50,30 @@ export const valueLabel = (v) => (v in VALUE_LABELS ? VALUE_LABELS[v] : String(v
 // ---------- live catalogue ----------
 let modelList = [];
 const schemas = new Map();
-const LS_MODELS = 'lepton.models.v1', LS_SCHEMAS = 'lepton.schemas.v7'; // v7: Kie's models say how long a prompt they take (Seedream 5 Pro and 5.5: 5,000 characters)
-try { for (const k of ['lepton.schemas.v1', 'lepton.schemas.v2', 'lepton.schemas.v3', 'lepton.schemas.v4']) localStorage.removeItem(k); } catch { /* ignore */ }
+const LS_MODELS = 'lepton.models.v1', LS_SCHEMAS = 'lepton.schemas.v8'; // v8: every model's choices re-read from its provider (a list kept from before would still offer what the model does not take)
+try { for (const k of ['lepton.schemas.v1', 'lepton.schemas.v2', 'lepton.schemas.v3', 'lepton.schemas.v4', 'lepton.schemas.v5', 'lepton.schemas.v6', 'lepton.schemas.v7']) localStorage.removeItem(k); } catch { /* ignore */ }
 
 try { const m = JSON.parse(localStorage.getItem(LS_MODELS) || 'null'); if (Array.isArray(m)) modelList = m; } catch { /* ignore */ }
 try { const s = JSON.parse(localStorage.getItem(LS_SCHEMAS) || '{}'); for (const [k, v] of Object.entries(s)) schemas.set(k, v); } catch { /* ignore */ }
 
-export let modelSource = null;
+// Providers whose list could not be read this time (a passing network or provider failure). Their models are missing
+// from the list, but nothing that points at them should be moved to another model because of it.
+let modelErrors = {};
+export function providerFailed(jobType) {
+  const pid = String(jobType || '').split(':')[0];
+  return !!modelErrors[{ hf: 'higgsfield' }[pid] || pid];
+}
 export async function loadModels(refresh = false) {
   const r = await api.models(refresh);
   const list = (r && r.models) || [];
-  modelSource = r && r.source;
+  modelErrors = (r && r.errors) || {};
   modelList = list;
   if (refresh) schemas.clear();
   try { localStorage.setItem(LS_MODELS, JSON.stringify(list)); if (refresh) localStorage.removeItem(LS_SCHEMAS); } catch { /* ignore */ }
   return modelList;
 }
 export function clearModels() {
-  modelList = []; schemas.clear(); modelSource = null;
+  modelList = []; schemas.clear(); modelErrors = {};
   try { localStorage.removeItem(LS_MODELS); localStorage.removeItem(LS_SCHEMAS); } catch { /* ignore */ }
 }
 
@@ -91,15 +98,20 @@ export function modelName(jobType) {
   return m ? m.display_name : jobType;
 }
 
-export async function loadSchema(jobType) {
-  if (schemas.has(jobType)) return schemas.get(jobType);
-  const s = await api.schema(jobType);
-  schemas.set(jobType, s);
-  try {
-    const all = JSON.parse(localStorage.getItem(LS_SCHEMAS) || '{}'); all[jobType] = s;
-    localStorage.setItem(LS_SCHEMAS, JSON.stringify(all));
-  } catch { /* ignore */ }
-  return s;
+const schemaLoads = new Map(); // one request per model, however many nodes ask at once
+export function loadSchema(jobType) {
+  if (schemas.has(jobType)) return Promise.resolve(schemas.get(jobType));
+  if (schemaLoads.has(jobType)) return schemaLoads.get(jobType);
+  const load = api.schema(jobType).then((s) => {
+    schemas.set(jobType, s);
+    try {
+      const all = JSON.parse(localStorage.getItem(LS_SCHEMAS) || '{}'); all[jobType] = s;
+      localStorage.setItem(LS_SCHEMAS, JSON.stringify(all));
+    } catch { /* ignore */ }
+    return s;
+  }).finally(() => schemaLoads.delete(jobType));
+  schemaLoads.set(jobType, load);
+  return load;
 }
 export const cachedSchema = (jobType) => schemas.get(jobType) || null;
 
@@ -139,6 +151,27 @@ export function durationRange(jobType, param) {
 // ---------- "Auto" aspect ratio: inferred from the prompt (or a connected image) at run time ----------
 export const AUTO = '__auto__';
 export const isAspectParam = (name) => name === 'aspect_ratio' || name === 'size';
+
+// A saved setting this model does not offer (the node was set up for another model, or the provider has since changed
+// its list): the same choice in this model's spelling where it has one ("4K" for "4k"), else the setting is dropped and
+// the model's own default stands; a number is brought inside the model's limits. Sound is left alone: it is saved as
+// on or off and put in the model's form when the node runs. Returns whether anything changed.
+export function fitParams(schema, params) {
+  let changed = false; const sound = soundParam(schema);
+  for (const [k, v] of Object.entries(params || {})) {
+    const p = schemaParam(schema, k);
+    if (!p || v === undefined || v === null || v === '' || v === AUTO || (sound && sound.key === k)) continue;
+    if (Array.isArray(p.enum) && p.enum.length) {
+      if (p.enum.some((x) => String(x) === String(v))) continue;
+      const same = p.enum.find((x) => String(x).toLowerCase() === String(v).toLowerCase());
+      if (same !== undefined) params[k] = same; else delete params[k];
+      changed = true;
+    } else if (typeof v === 'number' && typeof p.min === 'number' && typeof p.max === 'number' && (v < p.min || v > p.max)) {
+      params[k] = Math.max(p.min, Math.min(p.max, v)); changed = true;
+    }
+  }
+  return changed;
+}
 
 const CUES = [
   [/\b(ultra[- ]?wide|anamorphic|cinemascope|21\s*[:x]\s*9|panorama|panoramic|banner)\b/i, 21 / 9],

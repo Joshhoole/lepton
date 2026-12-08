@@ -131,13 +131,15 @@ export async function openCrop({ url, name = '', sourceId = null }) {
   try { await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('That image could not be opened for cropping.')); img.src = readable(url); }); }
   catch (e) { toast(e.message, 'err'); return; }
   const src = sourceId && state.nodes[sourceId];
-  job = { img, name, sourceId, url, canReplace: !!src && src.type === 'media', alpha: /\.(png|webp|gif|avif)(\?|#|$)/i.test(`${url} ${name}`), turns: 0, flip: false, ratio: null, ratioKey: 'free' };
+  job = { img, name, sourceId, url, canReplace: !!src && src.type === 'media', alpha: [url, name].some((s) => /\.(png|webp|gif|avif)(\?|#|$)/i.test(String(s || ''))), turns: 0, flip: false, ratio: null, ratioKey: 'free' };
   $('#crop-ratio').value = 'free';
   $('#crop-replace').hidden = !job.canReplace;
   root.hidden = false; // shown first: the picture is fitted to the room the window gives it
   paint(); job.rect = full(); show();
 }
 function close() { root.hidden = true; job = null; drag = null; canvas.width = canvas.height = 1; }
+let saving = false; // one save at a time, and no closing under it: Enter held down, or Esc while the picture uploads
+const cancel = () => { if (!saving) close(); };
 
 async function cut() {
   const r = job.rect; const w = Math.max(1, Math.round(r.w)), h = Math.max(1, Math.round(r.h));
@@ -153,7 +155,8 @@ async function cut() {
   return { url: up.url, name: file, w, h };
 }
 async function finish(replace) {
-  if (!job || !changed()) return;
+  if (saving || !job || !changed()) return;
+  saving = true;
   const btn = replace ? $('#crop-replace') : $('#crop-save'); const label = btn.textContent;
   $('#crop-save').disabled = true; $('#crop-replace').disabled = true; btn.textContent = 'Saving…';
   try {
@@ -175,7 +178,7 @@ async function finish(replace) {
       close(); toast('Added the cropped image to the board.', 'ok');
     }
   } catch (e) { toast(e.message, 'err'); }
-  finally { btn.textContent = label; if (job) show(); }
+  finally { saving = false; btn.textContent = label; if (job) show(); }
 }
 // Bring back the picture a Media node had before it was cropped in place.
 export function restoreOriginal(id) {
@@ -194,15 +197,15 @@ $('#crop-left').addEventListener('click', () => { if (job) { job.turns = (job.tu
 $('#crop-right').addEventListener('click', () => { if (job) { job.turns = (job.turns + 1) % 4; reframe(); } });
 $('#crop-flip').addEventListener('click', () => { if (job) { job.flip = !job.flip; reframe(); } });
 $('#crop-reset').addEventListener('click', () => { if (!job) return; job.turns = 0; job.flip = false; job.ratioKey = 'free'; job.ratio = null; sel.value = 'free'; paint(); job.rect = full(); show(); });
-$('#crop-cancel').addEventListener('click', close);
+$('#crop-cancel').addEventListener('click', cancel);
 $('#crop-save').addEventListener('click', () => finish(false));
 $('#crop-replace').addEventListener('click', () => finish(true));
 // The editor owns the keyboard while it is open. Arrows move the frame a pixel at a time (ten with ⇧).
 window.addEventListener('keydown', (e) => {
   if (root.hidden) return;
   e.stopImmediatePropagation();
-  if (e.key === 'Escape') { e.preventDefault(); close(); return; }
-  if (e.key === 'Enter') { e.preventDefault(); finish(false); return; }
+  if (e.key === 'Escape') { e.preventDefault(); cancel(); return; }
+  if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) finish(false); return; }
   if (/^Arrow/.test(e.key) && job && e.target !== sel) {
     e.preventDefault(); const step = e.shiftKey ? 10 : 1; const r = job.rect;
     const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0, dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;

@@ -1,35 +1,36 @@
-# Lepton 0.6.3
+# Lepton 0.6.4
 
 Lepton is a private, local node canvas for AI image, video and text generation. It runs on your own computer, opens in
 your browser, and talks to the providers with your own API keys. No account, no hosting, no telemetry.
 
-## New in 0.6.3
+## New in 0.6.4
 
-The cost of every run before you press the button, a spending history, and images you can call by name.
+HappyWan joins the video models, and every model's settings now match what its provider takes.
 
-- **What a run costs.** Every node that spends money shows a figure at its top right: what the next run is expected
-  to cost with the model and settings chosen. It follows the size, the length, sound, the number of results and what
-  is connected. Rest the pointer on it for the working and the rate. Prices are each provider's own published ones,
-  read fresh once a day, for Kie.ai, Higgsfield, fal.ai, Anthropic, Google and OpenAI.
-- **Spending history.** Settings → Spending adds up what has been spent: today, the last seven days, this month and
-  all time, split by service and by model, with the recent runs listed.
-- **Mention an image by its name.** A prompt can say `@exterior castle gate` as well as `@image 1`. A Media node goes
-  by its file's name until you rename it; rename from the reference strip or the node, and every mention follows.
-- **Picture nodes are the picture.** Media and Preview nodes no longer sit in a panel: the picture fills the node,
-  with its name as a small label above. Press and move to drag, press and let go to enlarge.
-- **About this picture.** The enlarged view has a panel with the name, size, shape and file type, and for a generated
-  picture the model, the date and the prompt with a Copy button. `I` shows and hides it.
-- **Kie.ai models offer exactly what Kie takes.** Choices, limits, defaults and required inputs are read from each
-  model's own description, so Kling 4.0 runs to 30 seconds at 720p or 1080p, Kling runs are accepted again, and a
-  missing start image is said on the node before anything is sent.
-- **Prompt length on Kie.ai models.** The node counts against each model's own limit as you write and says by how
-  much a prompt is over.
-- **Saving keeps running nodes running.** A node that is generating while a project is saved carries on and delivers
-  its result.
-- Renaming a node to the name it already had no longer adds an undo step, and a page that is newer than the running
-  server says that Lepton needs restarting.
-- **One way to start.** Lepton starts with `npm start` in its folder. The `Start Lepton` files are no longer part of
-  the download.
+- **HappyWan on Kie.ai.** Two new video models, HappyWan and HappyWan Prime. One model does text to video, a start
+  frame, an end frame or both, references (up to 50 pictures, 10 clips and 10 sounds), editing a clip and extending
+  one: 480P, 720P or 1080P, 2 to 45 seconds, with or without sound. **Connected video** says what a connected clip
+  is for: a reference, an edit or an extension. The cost on the node follows the size, the length and the clip.
+- **Happy Wan on Higgsfield** takes a start frame, an end frame, reference images, clips and audio, with the
+  provider's own resolutions, shapes and lengths.
+- **Wan 3.0 to 30 seconds.** Wan 3.0 and Wan 3.0 Prime on Kie.ai run from 2 to 30 seconds.
+- **Every model offers what its provider takes.** The models from Higgsfield, Kie.ai, Google and OpenAI were compared
+  with their providers' documentation, and sizes, shapes, qualities, lengths and inputs brought into line. Seedance
+  2.0 and 2.5 on Kie.ai gain 4k, Grok Imagine gains 1080p and lengths up to 30 seconds, Nano Banana 2 and 2.1 gain
+  the panoramic shapes, and GPT Image 2.5 and 2.6 gain the Extra high and Max qualities.
+- **A setting a model does not take is never sent.** Change a node's model and a choice the new model lacks is
+  swapped for the model's own spelling or dropped. The same check runs again as the node runs.
+- **A prompt on its own is enough.** Higgsfield models with several ways in (Seedance, Kling, Wan, Happy Wan, LTX,
+  PixVerse and others) run from a prompt alone. An input is asked for only when the model always needs it.
+- **Models under the right kind.** Kling 4.0 Image and Wan 2.7 Image are with the picture models, Gemini Omni Flash
+  with the video models. Wan 2.7 Image has an **Images** setting for how many pictures one request makes.
+- **Costs for more models.** 24 models that showed no cost now show one, and a new Kie.ai model has its cost the day
+  it appears.
+- **Steadier runs.** A provider that drops out for a moment leaves the models on your nodes as they are, a run whose
+  job is gone says so on the node, and opening a project picks up the runs that were still going.
+- **Board fixes.** New project starts with its own name, menus show names exactly as typed, importing a file that is
+  not a board leaves the board as it is, Enter presses the dialog button that has focus, and Prompt batch keeps
+  decimals such as "1.5" and quoted speech when it splits.
 
 The changelog has every change in full.
 
@@ -91,6 +92,8 @@ how to do it with an AI assistant.
 
 ## Version history
 
+- 0.6.4 — HappyWan on Kie.ai, every model's settings matched to its provider, prompt-only runs on Higgsfield
+  models with several input modes, costs for more models, steadier runs.
 - 0.6.3 — The cost of a run on every node and a spending history, images mentioned by name,
   picture nodes without a panel, an info panel in the enlarged view, Kie.ai models read from their own descriptions.
 - 0.6.1 — A much faster board, undo for everything, notes and titles, scissors and pen, Link in / Link out, Combine,

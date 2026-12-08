@@ -51,7 +51,7 @@ export function buildCombine(node, body) {
   const foot = el('div', 'cmb-foot');
   const count = el('span', 'cmb-count');
   const copy = el('button', 'btn small', 'Copy'); copy.type = 'button';
-  copy.addEventListener('click', (e) => { e.stopPropagation(); if (!d.text) return; navigator.clipboard?.writeText(d.text); bus.emit('toast', { msg: 'Combined text copied.', kind: 'ok' }); });
+  copy.addEventListener('click', (e) => { e.stopPropagation(); if (!d.text) return; const no = () => bus.emit('toast', { msg: 'The text could not be copied.', kind: 'err' }); if (!navigator.clipboard) return no(); navigator.clipboard.writeText(d.text).then(() => bus.emit('toast', { msg: 'Combined text copied.', kind: 'ok' }), no); });
   foot.append(count, copy);
   body.append(ports, list, sepRow, custom, out, foot);
   views.set(node.id, { list, out, count, copy });

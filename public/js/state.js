@@ -47,7 +47,6 @@ export const NODE_TYPES = {
 };
 // Nodes whose corners can be dragged to scale them.
 export const RESIZABLE = new Set(['media', 'preview', 'compare', 'sticky']);
-export const isAnnotation = (n) => !!n && (n.type === 'sticky' || n.type === 'heading');
 
 export const GEN_TYPES = new Set(['image', 'video', 'audio']);
 export const isGen = (n) => n && GEN_TYPES.has(n.type);
@@ -384,6 +383,7 @@ const KEY = 'lepton.board.v1';
 try { if (!localStorage.getItem(KEY) && localStorage.getItem('strand.board.v1')) { localStorage.setItem(KEY, localStorage.getItem('strand.board.v1')); localStorage.removeItem('strand.board.v1'); } } catch { /* ignore */ }
 let saveTimer = null;
 // `viewOnly`: nothing but the pan or zoom moved. Every other save tells the undo history to look (history.js).
+let saveFailed = false;
 export function save(immediate = false, viewOnly = false) {
   if (!viewOnly) bus.emit('change');
   clearTimeout(saveTimer);
@@ -399,7 +399,8 @@ export function save(immediate = false, viewOnly = false) {
       const dirty = state.project ? boardHash() !== state.project.savedHash : false;
       if (dirty !== state.dirty) { state.dirty = dirty; bus.emit('project'); }
       bus.emit('saved');
-    } catch (e) { console.warn('save failed', e); }
+      saveFailed = false;
+    } catch (e) { console.warn('save failed', e); if (!saveFailed) { saveFailed = true; bus.emit('save:failed'); } } // said once, not on every change
   };
   if (immediate) write(); else saveTimer = setTimeout(write, 250);
 }
@@ -424,10 +425,11 @@ export function applyBoard(d) {
   state.view = d.view || { x: 0, y: 0, z: 1 };
   state.name = d.name || 'Untitled board';
   state.sel.clear(); state.selEdge = null;
-  // A board from another build of Lepton can hold a kind of node this one does not have. It is left out, with its strands.
+  // A board from another build may hold a kind of node this one does not have. It is left out, with its lines, so
+  // the rest of the board still opens.
   for (const [id, n] of Object.entries(state.nodes)) if (!n || !NODE_TYPES[n.type]) delete state.nodes[id];
-  for (const [id, e] of Object.entries(state.edges)) if (!state.nodes[e.from] || !state.nodes[e.to]) delete state.edges[id];
-  for (const g of Object.values(state.groups)) if (Array.isArray(g.nodeIds)) g.nodeIds = g.nodeIds.filter((id) => state.nodes[id]);
+  for (const [id, e] of Object.entries(state.edges)) if (!e || !state.nodes[e.from] || !state.nodes[e.to]) delete state.edges[id];
+  for (const g of Object.values(state.groups)) if (g && Array.isArray(g.nodeIds)) g.nodeIds = g.nodeIds.filter((id) => state.nodes[id]);
   for (const n of Object.values(state.nodes)) {
     n.data = { ...defaultData(n.type), ...n.data };
     if (n.data.status === 'running') n.data.status = 'idle';

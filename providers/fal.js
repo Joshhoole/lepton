@@ -41,7 +41,7 @@ function convert(id, api) {
   if (!inName) throw new ApiError(`fal.ai has no input description for "${id}". Check the id on fal.ai/models.`);
   const inp = schemas[inName]; const req = new Set(inp.required || []);
   const outProps = Object.keys((schemas[outName] || {}).properties || {});
-  const type = outProps.some((k) => /video/i.test(k)) ? 'video' : 'image';
+  const type = outProps.some((k) => /video/i.test(k)) ? 'video' : outProps.some((k) => /audio/i.test(k)) ? 'audio' : 'image'; // a speech or music model makes a sound file
   const params = [], medias = [];
   for (const [name, p] of Object.entries(inp.properties || {})) {
     const t = typeOf(p);
@@ -96,14 +96,14 @@ async function publicUrl(key, m) {
   const f = await localFile(m);
   const size = fs.statSync(f.abs).size; const mime = mimeOf(f.abs);
   const cache = readUrls(); const ck = `${path.basename(f.abs)}:${size}`;
-  if (cache[ck]) return cache[ck];
+  if (cache[ck] && cache[ck].url && Date.now() - cache[ck].at < 20 * 60 * 60 * 1000) return cache[ck].url; // a link is trusted for a day, then the file is sent again
   try {
     // fal's storage: ask for an upload slot, PUT the bytes, use the returned address.
     const slot = await fetchJson(STORAGE, { method: 'POST', headers: hdr(key), body: { content_type: mime, file_name: path.basename(f.abs) }, timeoutMs: 30000 });
     if (!slot || !slot.upload_url || !slot.file_url) throw new ApiError('No upload slot');
     const put = await fetch(slot.upload_url, { method: 'PUT', body: fs.readFileSync(f.abs), headers: { 'Content-Type': mime } });
     if (!put.ok) throw new ApiError(`Upload failed (HTTP ${put.status})`);
-    cache[ck] = slot.file_url; try { fs.writeFileSync(URL_CACHE, JSON.stringify(cache, null, 1)); } catch { /* ignore */ }
+    cache[ck] = { url: slot.file_url, at: Date.now() }; try { fs.writeFileSync(URL_CACHE, JSON.stringify(cache, null, 1)); } catch { /* ignore */ }
     return slot.file_url;
   } catch (e) {
     if (size <= DATA_URI_MAX) return `data:${mime};base64,${b64(f.abs)}`; // small files can ride inside the request
@@ -148,7 +148,7 @@ async function job(key, id) {
   const out = await fetchJson(responseUrl, { headers: hdr(key), timeoutMs: 60000 });
   const urls = [];
   const take = (x) => { if (!x) return; if (typeof x === 'string') urls.push(x); else if (Array.isArray(x)) x.forEach(take); else if (x.url) urls.push(x.url); };
-  take(out.images); take(out.image); take(out.video); take(out.videos); take(out.output);
+  take(out.images); take(out.image); take(out.video); take(out.videos); take(out.audio); take(out.audio_url); take(out.audio_file); take(out.output);
   if (!urls.length) return { id, status: 'failed', error: out.detail || 'No result returned' };
   const local = [];
   for (const u of urls) { try { const f = await localFile({ url: u }); local.push(`/uploads/${path.basename(f.abs)}`); } catch { local.push(u); } }

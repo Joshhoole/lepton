@@ -110,7 +110,7 @@ Open Settings (gear, top right). Each provider has its own card; add a key for t
 | Google Gemini | https://aistudio.google.com/apikey | Nano Banana 2 / Nano Banana Pro image models, Veo video, Gemini models for the LLM node (reads images, video and audio) |
 | OpenAI | https://platform.openai.com/api-keys | GPT Image models, Sora video, GPT models for the LLM node (reads images; audio is transcribed first; no video input) |
 | Higgsfield | https://console.higgsfield.ai (Key ID + Secret) | Seedance, Kling, Wan, Soul, Grok Imagine, LTX, MiniMax, PixVerse and the rest of the Higgsfield catalogue |
-| Kie.ai | https://kie.ai/api-key | One key for many models: Nano Banana Pro / 2, Seedream 4.5 / 5, GPT Image 2, Flux 2, Seedance 2 / 2.5, Kling 3.0 / 4.0, Grok Imagine, Wan 2.7, Hailuo 2.3, Topaz image / video upscaling, and Gemini and ElevenLabs speech for the Audio node. Extra model ids from docs.kie.ai can be added in Settings |
+| Kie.ai | https://kie.ai/api-key | One key for many models: Nano Banana Pro / 2, Seedream 4.5 / 5, GPT Image 2, Flux 2, Seedance 2 / 2.5, Kling 3.0 / 4.0, Grok Imagine, Wan 2.7 / 3.0, HappyWan, Hailuo 2.3, Topaz image / video upscaling, and Gemini and ElevenLabs speech for the Audio node. Extra model ids from docs.kie.ai can be added in Settings |
 | fal.ai | https://fal.ai/dashboard/keys | Nano Banana, Flux, Seedream, Veo 3.1, Kling 3, Seedance, Hailuo, Wan, LTX and Topaz upscaling, with controls read from fal's own model descriptions. Any other model id from fal.ai/models can be added in Settings |
 
 Keys are checked against the provider before being saved to `.lepton.json` next to the app (owner-only permissions,
@@ -414,8 +414,8 @@ Every node that spends money shows a figure at the top right: what its next run 
 
 | Service | Where the price comes from |
 |---|---|
-| Kie.ai | Its published price list (kie.ai/pricing), in credits and dollars. Read once a day; no key needed. |
-| Higgsfield | The price on each model's page, by size where the page lists sizes. |
+| Kie.ai | Its published price list (kie.ai/pricing), in credits and dollars. Read once a day, again when a model has no row in it (at most once an hour), and on **Refresh models**; no key needed. |
+| Higgsfield | The price on each model's page, by size where the page lists sizes. Where a page leaves out the starting price, its line of rates or the model's lowest and highest rate is used. |
 | fal.ai | fal's pricing service, asked with your key once a day. |
 | Anthropic, Google, OpenAI | Their published per-token, per-image and per-second prices. A copy ships with the app (`providers/prices-snapshot.json`) and a fresh one is read once a day. |
 

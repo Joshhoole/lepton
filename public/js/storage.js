@@ -269,6 +269,7 @@ function projectCard(p) {
   if (p.png.count) line(inner, 'PNG images', `${plural(p.png.count, 'image')} · ${fmtBytes(p.png.bytes)}`, 'Convert to JPEG', (b) => run(b, async (say) => {
     if (isOpen(p.id)) await exclusive(saveQuietly);
     const r = await lighten(p.id, (i, n) => say(`${i} of ${n}…`));
+    if (r.busy) { toast('These images are already being converted.', 'ok'); return; }
     toast(r.count ? `Stored ${plural(r.count, 'image')} as JPEG, ${fmtBytes(r.bytes)} smaller.` : 'These images are already as small as they get.', 'ok');
   }));
   line(inner, 'Archive', 'Pack the project into one zip and take it off the list.', 'Archive…', (b) => archive(b, p));
@@ -280,7 +281,7 @@ function projectCard(p) {
 async function freeUp() {
   const up = await api.storageCleanUploads(CLIENT, liveRefs());
   let bytes = up.removed.bytes, kept = up.trashed.bytes;
-  for (const p of data.projects) if (p.unused.count) { const r = await api.storageUnused(p.id); kept += r.bytes; }
+  for (const p of data.projects) if (p.unused.count) { const r = await onProject(p, () => api.storageUnused(p.id)); kept += r.bytes; } // the open project is saved first, as Remove does
   toast(`Cleared ${fmtBytes(bytes + kept)}.${kept ? ` ${fmtBytes(kept)} of it can be restored for 30 days.` : ''}`, 'ok');
 }
 async function clearUploads() {

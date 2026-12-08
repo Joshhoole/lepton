@@ -188,7 +188,8 @@ function hideCollapsedNodes() {
 }
 // Draw the groups again from scratch, for when the board was changed underneath them (undo, redo).
 export function redrawGroups() { hiddenSig = '§'; renderGroups(); }
-export const isHiddenNode = (id) => !!collapsedGroupOf(id);
+// A board put down again (every save does it) has new node elements: a folded group's nodes are hidden again.
+bus.on('board:mounted', () => { hiddenSig = '§'; });
 function renderCard(g, el) {
   let card = el.querySelector('.group-card');
   if (!card) { card = h('div', 'group-card'); el.appendChild(card); }

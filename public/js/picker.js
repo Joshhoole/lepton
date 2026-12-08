@@ -1,9 +1,8 @@
 // Model picker: a two-column menu. Providers on the left; hover or click one and its models appear on the right,
 // grouped by family (Kling, Seedream, Nano Banana…). Search across everything at the top, and a "Latest only" switch
 // hides superseded versions so the list stays short.
-import { modelsFor, modelName, PROVIDER_ORDER, PROVIDER_LABEL } from './models.js';
+import { modelsFor, PROVIDER_ORDER, PROVIDER_LABEL } from './models.js';
 
-const $ = (s) => document.querySelector(s);
 const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text !== undefined) x.textContent = text; return x; };
 const LS_LATEST = 'lepton.latestOnly';
 export const latestOnly = () => { try { return localStorage.getItem(LS_LATEST) !== '0'; } catch { return true; } };
@@ -120,4 +119,3 @@ export function openModelPicker({ anchor, kind, current, onPick }) {
   window.addEventListener('resize', closePicker);
   setTimeout(() => search.focus(), 20);
 }
-export { modelName };

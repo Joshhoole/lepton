@@ -1,21 +1,31 @@
 // Google Gemini API: Nano Banana image models, Veo video, and Gemini multimodal LLMs.
 const fs = require('fs');
-const { fetchJson, saveResult, localFile, b64, ApiError, P, kindOf } = require('./common.js');
+const { fetchJson, saveResult, localFile, b64, ApiError, P } = require('./common.js');
 const { rateFor, llmPrice } = require('./prices.js');
 
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const hdr = (key) => ({ 'x-goog-api-key': key });
 
 const ASPECTS = ['1:1', '3:2', '2:3', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
-const IMAGE_ORDER = ['gemini-3-pro-image', 'gemini-3.1-flash-image', 'gemini-3.1-flash-lite-image', 'gemini-2.5-flash-image'];
-const NICE = { 'gemini-3-pro-image': 'Nano Banana Pro', 'gemini-3.1-flash-image': 'Nano Banana 2', 'gemini-3.1-flash-lite-image': 'Nano Banana 2 Lite', 'gemini-2.5-flash-image': 'Nano Banana' };
+const WIDE = ['1:4', '4:1', '1:8', '8:1'];
+const IMAGE_ORDER = ['gemini-3-pro-image', 'gemini-nano-banana-2.1', 'gemini-3.1-flash-image', 'gemini-3.1-flash-lite-image', 'gemini-2.5-flash-image'];
+const NICE = { 'gemini-3-pro-image': 'Nano Banana Pro', 'gemini-nano-banana-2.1': 'Nano Banana 2.1', 'gemini-3.1-flash-image': 'Nano Banana 2', 'gemini-3.1-flash-lite-image': 'Nano Banana 2 Lite', 'gemini-2.5-flash-image': 'Nano Banana' };
 
+// What each picture model takes, as Google documents it (ai.google.dev/gemini-api/docs/image-generation and the model
+// pages, read 2026-12-08). Nano Banana 2.1 and 2 add the four panoramic shapes; only Nano Banana 2 makes 512px; 2 Lite
+// and the first Nano Banana make one size, so they have no Size control and none is sent.
+function imageSpec(id) {
+  if (/2\.5-flash-image/.test(id) || /flash-lite-image/.test(id)) return { aspects: ASPECTS, sizes: null };
+  if (/nano-banana-2\.1/.test(id)) return { aspects: [...ASPECTS, ...WIDE], sizes: ['1K', '2K', '4K'] };
+  if (/3\.1-flash-image/.test(id)) return { aspects: [...ASPECTS, ...WIDE], sizes: ['512px', '1K', '2K', '4K'] };
+  return { aspects: ASPECTS, sizes: ['1K', '2K', '4K'] };
+}
 function classify(m) {
   const id = m.name.replace(/^models\//, '');
   const methods = m.supportedGenerationMethods || [];
   if (/embedding|embed|aqa|tts|transcribe|imagen|learnlm|gemma/i.test(id)) return null;
   if (/veo/i.test(id) && methods.includes('predictLongRunning')) return 'video';
-  if (/image/i.test(id) && methods.includes('generateContent')) return 'image';
+  if (/image|^gemini-nano-banana/i.test(id) && methods.includes('generateContent')) return 'image'; // "nano-banana-pro-preview" is another name for Nano Banana Pro and stays out
   if (/^gemini/i.test(id) && methods.includes('generateContent') && !/omni|live|audio|native|computer|robotics|deep-research/i.test(id)) return 'llm';
   return null;
 }
@@ -26,13 +36,13 @@ function toModel(m) {
   if (!type) return null;
   const base = { job_type: `google:${id}`, display_name: NICE[id] || m.displayName || id, description: m.description || '', type, provider: 'google' };
   if (type === 'image') {
-    const isPro = /pro/.test(id);
+    const spec = imageSpec(id);
     return { ...base, display_name: NICE[id] || m.displayName, params: [
       P('prompt', 'string', null, null, { required: true }),
-      P('aspect_ratio', 'string', '1:1', ASPECTS),
-      P('image_size', 'string', '1K', isPro ? ['1K', '2K', '4K'] : ['512px', '1K', '2K', '4K']),
-      P('image_urls', 'array[string]', null, null, { maxItems: isPro ? 6 : 14 }),
-    ], medias: [{ role: 'image', param: 'image_urls', multi: true, max: isPro ? 6 : 14 }] };
+      P('aspect_ratio', 'string', '1:1', spec.aspects),
+      ...(spec.sizes ? [P('image_size', 'string', '1K', spec.sizes)] : []),
+      P('image_urls', 'array[string]', null, null, { maxItems: 14 }),
+    ], medias: [{ role: 'image', param: 'image_urls', multi: true, max: 14 }] };
   }
   if (type === 'video') {
     return { ...base, params: [
@@ -91,6 +101,13 @@ async function mediaParts(medias) {
   return parts;
 }
 
+// A shape or size the model does not take (left on the node from another model) falls back to the model's own.
+function imageConfig(id, params) {
+  const spec = imageSpec(id);
+  const cfg = { aspectRatio: spec.aspects.includes(params.aspect_ratio) ? params.aspect_ratio : '1:1' };
+  if (spec.sizes) cfg.imageSize = spec.sizes.find((x) => x.toLowerCase() === String(params.image_size || '').toLowerCase()) || '1K';
+  return cfg;
+}
 async function generate(key, model, params, medias, count, _schema, ctl) {
   const id = model.replace(/^google:/, '');
   if (/veo/.test(id)) return generateVideo(key, id, params, medias, count, ctl);
@@ -99,7 +116,7 @@ async function generate(key, model, params, medias, count, _schema, ctl) {
     contents: [{ role: 'user', parts }],
     generationConfig: {
       responseModalities: ['IMAGE'],
-      imageConfig: { aspectRatio: params.aspect_ratio || '1:1', imageSize: params.image_size || '1K' },
+      imageConfig: imageConfig(id, params),
     },
   };
   require('./common.js').aboutToSend(ctl);
@@ -108,8 +125,16 @@ async function generate(key, model, params, medias, count, _schema, ctl) {
   for (const r of runs) {
     if (r.status === 'rejected') { errors.push(r.reason.message); continue; }
     const cparts = r.value.candidates?.[0]?.content?.parts || [];
-    const img = cparts.find((p) => p.inlineData || p.inline_data);
-    if (!img) { errors.push(r.value.candidates?.[0]?.finishReason ? `Blocked: ${r.value.candidates[0].finishReason}` : (cparts.find((p) => p.text)?.text || 'No image returned')); continue; }
+    const pics = cparts.filter((p) => p.inlineData || p.inline_data);
+    const img = pics.find((p) => !p.thought) || pics[0]; // the finished picture, not a sketch made on the way to it
+    if (!img) {
+      // No picture: what the model said in its place is the explanation. "Blocked" only when Google says so ("STOP" is
+      // an ordinary finish, and used to be shown as "Blocked: STOP").
+      const why = r.value.promptFeedback?.blockReason || r.value.candidates?.[0]?.finishReason;
+      const said = cparts.find((p) => p.text && !p.thought)?.text;
+      errors.push(why && why !== 'STOP' ? `Blocked: ${why}` : said ? said.trim().slice(0, 600) : 'No image returned');
+      continue;
+    }
     const d = img.inlineData || img.inline_data;
     const url = saveResult(Buffer.from(d.data, 'base64'), d.mimeType || d.mime_type || 'image/png', 'nano');
     const usd = imageUsd(id, r.value.usageMetadata);
@@ -196,7 +221,8 @@ function imageUsd(id, usage) {
 }
 // Image tokens a picture takes at each size, as Google's price list gives them: Nano Banana Pro bills 1K and 2K alike
 // and more for 4K; Nano Banana 2 steps up with every size. A model with one flat price uses that.
-const IMAGE_TOKENS = { pro: { '1k': 1120, '2k': 1120, '4k': 2000 }, flash: { '512px': 747, '1k': 1120, '2k': 1680, '4k': 2520 } };
+// Nano Banana 2.1 takes more for 4K than Nano Banana 2 does (its model page: 1,120, 1,680 and 3,780).
+const IMAGE_TOKENS = { pro: { '1k': 1120, '2k': 1120, '4k': 2000 }, flash: { '512px': 747, '1k': 1120, '2k': 1680, '4k': 2520 }, nb21: { '1k': 1120, '2k': 1680, '4k': 3780 } };
 async function price(key, model, ctx) {
   const id = model.job_type.replace(/^google:/, ''); const params = ctx.params || {};
   if (model.type === 'llm') return llmPrice('google', id, ctx);
@@ -207,8 +233,8 @@ async function price(key, model, ctx) {
     if (typeof per !== 'number') return null;
     return { usd: per * secs, basis: `${secs} s at ${res === '4k' ? '4K' : res}, $${per} a second` };
   }
-  const size = String(params.image_size || '1K').toLowerCase();
-  const tokens = /2\.5-flash-image/.test(id) ? null : (IMAGE_TOKENS[/pro/.test(id) ? 'pro' : 'flash'][size] || null);
+  const size = String(imageConfig(id, params).imageSize || '1K').toLowerCase(); // the size that would be sent
+  const tokens = /2\.5-flash-image/.test(id) ? null : (IMAGE_TOKENS[/pro/.test(id) ? 'pro' : /nano-banana-2\.1/.test(id) ? 'nb21' : 'flash'][size] || null);
   const usd = tokens && typeof rate.oi === 'number' ? tokens * rate.oi : typeof rate.img === 'number' ? rate.img : null;
   if (usd === null) return null;
   return { usd, approx: true, basis: `${size === '512px' ? '0.5K' : size.toUpperCase()} picture`, rate: 'The real figure is recorded when the picture arrives.' };

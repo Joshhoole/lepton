@@ -3,7 +3,7 @@ import { state, bus, getPorts, incoming, save, isGen, isLLM, isRunnable, pruneEd
 import { nodeEl, renderEdges, resizeObserver, clampWidth } from './canvas.js';
 import {
   modelsFor, defaultModelFor, modelName, PROVIDER_LABEL, loadSchema, cachedSchema, portsFromSchema, HIDDEN_PARAMS, MAIN_PARAMS,
-  labelFor, valueLabel, soundParam, soundOn, durationRange, schemaParam, isMediaParam, AUTO, isAspectParam,
+  labelFor, valueLabel, soundParam, soundOn, durationRange, schemaParam, isMediaParam, AUTO, isAspectParam, fitParams, providerFailed,
 } from './models.js';
 import { splitPrompts, SPLIT_MODES } from './split.js';
 import { restoreRun, deleteRun, deleteResult, promptCount, isStopping, canStop } from './run.js';
@@ -76,12 +76,14 @@ const h = (tag, attrs = {}, ...children) => {
 const BARE = new Set(['media', 'preview']);
 
 // ---------- mount / unmount ----------
+const outputListeners = new Map(); // node id → what takes its 'llm:output' listener away
 export function mountAll() {
   container.innerHTML = '';
   for (const n of Object.values(state.nodes)) mountNode(n);
   snapshotAll();
   renderEdges();
   bus.emit('board:mounted');
+  bus.emit('selection'); // the board that was put down has nothing selected: the selection bar, group tabs and tools follow
 }
 
 export function mountNode(node) {
@@ -233,7 +235,9 @@ export function loadControls(node, controls, portsBox) {
   const schema = cachedSchema(node.data.model);
   if (schema) applySchema(node, schema, controls, portsBox);
   else { controls.innerHTML = ''; controls.appendChild(h('div', { class: 'row' }, h('label', {}, 'Model'), h('div', { class: 'control', style: 'color:var(--text-3)' }, 'Loading…'))); }
-  loadSchema(node.data.model).then((s) => applySchema(node, s, controls, portsBox)).catch((e) => {
+  const asked = node.data.model; // settings that arrive after another model was picked are not this node's any more
+  loadSchema(asked).then((s) => { if (node.data.model === asked) applySchema(node, s, controls, portsBox); }).catch((e) => {
+    if (node.data.model !== asked) return;
     controls.innerHTML = '';
     controls.appendChild(modelRow(node, controls, portsBox));
     controls.appendChild(h('div', { class: 'node-error' }, `Couldn't load model settings: ${e.message}`));
@@ -261,8 +265,9 @@ function applySchema(node, schema, controls, portsBox) {
   node.data.schemaPorts = sp;
   if (changed) { renderPorts(node, portsBox); pruneEdges(node.id); renderEdges(); }
   if (node.type === 'audio') { const slot = nodeEl(node.id)?.querySelector('.prompt-slot'); if (slot && slot.dataset.text !== String(sp.text !== false)) renderPromptSlot(node, slot); }
-  // Drop stale params not in this schema
+  // Drop stale params not in this schema, and choices this model does not offer
   for (const k of Object.keys(node.data.params)) if (!schemaParam(schema, k)) delete node.data.params[k];
+  fitParams(schema, node.data.params);
   buildControls(node, schema, controls, portsBox);
   updateCostLabel(node);
 }
@@ -282,13 +287,16 @@ export function ensureModel(node) {
   const { all } = modelsFor(kindOf(node));
   if (!all.length) return false;
   if (all.some((m) => m.job_type === node.data.model)) return false;
+  // Its provider's list could not be read just now: the model is not gone, so the node keeps it and its settings.
+  if (node.data.model && providerFailed(node.data.model)) return false;
   // Older boards point at a specific input-mode endpoint; map it to the merged family entry.
   const MODES = /\/(text-to-video|image-to-video|reference-to-video|first-last-frame|image-reference|video-reference|text-to-image|edit)(?=\/|$)/g;
   const family = (node.data.model || '').replace(MODES, '');
   const fam = family !== node.data.model && all.find((m) => m.job_type === family);
   if (fam) { node.data.model = fam.job_type; delete node.data.schema; delete node.data.schemaPorts; save(); return true; }
   const preferred = defaultModelFor(kindOf(node));
-  node.data.model = preferred.job_type; node.data.params = {}; delete node.data.schema; delete node.data.schemaPorts;
+  if (node.data.model) node.data.params = {}; // a node that had no model yet keeps what was set on it; what the model does not take is dropped when its settings load
+  node.data.model = preferred.job_type; delete node.data.schema; delete node.data.schemaPorts;
   save();
   return true;
 }
@@ -304,11 +312,11 @@ function modelRow(node, controls, portsBox) {
     e.stopPropagation();
     openModelPicker({ anchor: btn, kind: kindOf(node), current: node.data.model, onPick: async (id) => {
       if (id === node.data.model) return;
-      node.data.model = id; node.data.params = {}; save();
+      node.data.model = id; node.data.params = {}; delete node.data.schema; save(); // the old model's settings never describe the new one
       controls.querySelectorAll('.row:not(:first-child), .disclosure, .disclosure-body, .model-note').forEach((x) => x.remove());
       controls.replaceChild(modelRow(node, controls, portsBox), controls.firstChild);
-      try { applySchema(node, await loadSchema(id), controls, portsBox); }
-      catch (err) { controls.appendChild(h('div', { class: 'node-error' }, `Couldn't load model settings: ${err.message}`)); }
+      try { const s = await loadSchema(id); if (node.data.model === id) applySchema(node, s, controls, portsBox); }
+      catch (err) { if (node.data.model === id) controls.appendChild(h('div', { class: 'node-error' }, `Couldn't load model settings: ${err.message}`)); }
     } });
   });
   return h('div', { class: 'row' }, h('label', {}, 'Model'), btn);
@@ -331,7 +339,7 @@ function enumControl(node, schema, p) {
   if (aspect && node.data.params[p.name] === undefined) cur = AUTO; // new nodes start on Auto
   sel.value = cur === null || cur === undefined ? String(p.enum[0]) : String(cur);
   // A choice saved before the model's list changed ("4K" where it is now "4k"): the same one in the new spelling, or the
-  // model's default. Shown only; what is sent is put right when the node runs.
+  // model's default (fitParams has already put the saved value right; this covers a default the list does not hold).
   if (sel.selectedIndex < 0) { const same = p.enum.find((v) => String(v).toLowerCase() === String(cur).toLowerCase()); sel.value = String(same !== undefined ? same : p.default !== null && p.default !== undefined ? p.default : p.enum[0]); if (sel.selectedIndex < 0) sel.selectedIndex = 0; }
   if (aspect && node.data.params[p.name] === undefined) node.data.params[p.name] = AUTO;
   sel.addEventListener('change', () => setParam(node, p.name, p.type.startsWith('integer') || p.type.startsWith('number') ? Number(sel.value) : sel.value));
@@ -445,7 +453,7 @@ export function connectedItems(node, port) {
     const s = state.nodes[e.from]; if (!s) return null;
     const name = nameOf(s);
     if (s.type === 'media') return { kind: s.data.kind || 'image', url: s.data.kind === 'audio' ? null : s.data.url, name };
-    if (s.type === 'image' || s.type === 'video' || s.type === 'upres') { const res = s.data.results || []; const sel = res[s.data.selected]?.status === 'completed' ? res[s.data.selected] : res.find((r) => r.status === 'completed' && r.url); return { kind: sel?.kind || s.type, url: sel ? (sel.thumb || sel.url) : null, name, text: sel ? '' : 'Nothing generated yet' }; }
+    if (s.type === 'image' || s.type === 'video') { const res = s.data.results || []; const sel = res[s.data.selected]?.status === 'completed' ? res[s.data.selected] : res.find((r) => r.status === 'completed' && r.url); return { kind: sel?.kind || s.type, url: sel ? (sel.thumb || sel.url) : null, name, text: sel ? '' : 'Nothing generated yet' }; }
     if (s.type === 'audio') return { kind: 'audio', url: null, name };
     if (s.type === 'batch') { const t = batchPortText(s, e.fromPort); return { name: `${name} · ${e.fromPort === 'all' ? `${(s.data.items || []).length} prompts` : `Prompt ${Number(e.fromPort.replace('out', '')) + 1}`}`, text: t }; }
     return { name, text: linkedTextOf(e) };
@@ -674,7 +682,8 @@ function buildLLM(node, body) {
   ensureModel(node);
   loadControls(node, controls, portsBox);
   requestAnimationFrame(() => { grow(); if (node.data.system) growSys(); });
-  bus.on('llm:output', (id) => { if (id === node.id) { out.value = node.data.output || ''; grow(); } });
+  outputListeners.get(node.id)?.(); // a node built again (every save, every undo) keeps one listener, not one per build
+  outputListeners.set(node.id, bus.on('llm:output', (id) => { if (id === node.id) { out.value = node.data.output || ''; grow(); } }));
 }
 
 // ---------- prompt batch ----------
@@ -760,7 +769,8 @@ function buildTemplate(node, body) {
   ensureModel(node);
   loadControls(node, controls, list);
   requestAnimationFrame(grow);
-  bus.on('llm:output', (id) => { if (id === node.id) { out.value = node.data.output || ''; grow(); } });
+  outputListeners.get(node.id)?.(); // a node built again (every save, every undo) keeps one listener, not one per build
+  outputListeners.set(node.id, bus.on('llm:output', (id) => { if (id === node.id) { out.value = node.data.output || ''; grow(); } }));
 }
 function buildSection(node, sec) {
   const isImg = sec.type === 'images';
@@ -1002,6 +1012,7 @@ bus.on('models', () => {
     const el = nodeEl(n.id); if (!el) continue;
     ensureModel(n);
     delete n.data.schema;
-    loadControls(n, el.querySelector('.controls'), el.querySelector('.ports'));
+    const controls = el.querySelector('.controls'); if (!controls) continue; // a node that draws its own model row
+    loadControls(n, controls, el.querySelector('.ports'));
   }
 });

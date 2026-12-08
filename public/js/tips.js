@@ -6,7 +6,6 @@
 const KEY = 'lepton.hints';
 let on = true;
 try { on = localStorage.getItem(KEY) !== '0'; } catch { /* private window: on for this visit */ }
-export const hintsOn = () => on;
 
 // A port's card carries the port's own name: "Input · References".
 const named = (what, el) => { const own = (el.getAttribute('title') || el.dataset.hintTitle || '').trim(); return own && own.length < 40 ? `${what} · ${own}` : what; };

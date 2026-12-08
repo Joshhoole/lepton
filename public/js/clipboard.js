@@ -35,8 +35,12 @@ export function instantiate(payload, { dx = 0, dy = 0, inputs = false } = {}) {
   for (const id of Object.values(map)) { const c = state.nodes[id]; if (c.type === 'linkout' && map[c.data.link]) c.data.link = map[c.data.link]; }
   // Strands into a Link in first: a Link out only has a port for a kind once its link holds one.
   const intoLinks = (e) => (state.nodes[map[e.to]]?.type === 'linkin' ? 0 : 1);
+  // The same goes for strands from outside the copy ("paste with connections"): those into a copied Link in are made
+  // before the strands inside the copy, or its Link out would have nothing to offer yet and lose its own strands.
+  const outside = inputs ? (payload.inputs || []).filter((e) => state.nodes[e.from] && map[e.to]) : [];
+  for (const e of outside) if (intoLinks(e) === 0) addEdge(e.from, e.fromPort, map[e.to], e.toPort);
   for (const e of [...(payload.edges || [])].sort((a, b) => intoLinks(a) - intoLinks(b))) if (map[e.from] && map[e.to]) addEdge(map[e.from], e.fromPort, map[e.to], e.toPort);
-  if (inputs) for (const e of payload.inputs || []) if (state.nodes[e.from] && map[e.to]) addEdge(e.from, e.fromPort, map[e.to], e.toPort);
+  for (const e of outside) if (intoLinks(e) === 1) addEdge(e.from, e.fromPort, map[e.to], e.toPort);
   return Object.values(map);
 }
 

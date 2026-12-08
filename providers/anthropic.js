@@ -68,7 +68,7 @@ async function complete(key, model, { system, instructions, prompt, medias = [],
   const r = await fetchJson(`${BASE}/messages`, { method: 'POST', headers: hdr(key), body, timeoutMs: 600000 });
   if (r.stop_reason === 'refusal') throw new ApiError(`Claude declined this request${r.stop_details?.explanation ? `: ${r.stop_details.explanation}` : '.'}`);
   const text = (r.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('').trim();
-  if (!text) throw new ApiError('The model returned nothing.');
+  if (!text) throw new ApiError(r.stop_reason === 'max_tokens' ? 'The answer ran past the length limit before any text came back. Ask for something shorter, or split the request.' : 'The model returned nothing.');
   // What it used, for the cost. Claude counts what it read from or wrote to its cache apart from the rest of the input.
   const u = r.usage || {};
   return { text, usage: { fresh: u.input_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0, out: u.output_tokens || 0 } };

@@ -2,7 +2,7 @@
 // up to date as its model, settings, connections and text change. The sums are done by the server from each provider's
 // published prices (pricing.js); this file gathers what a node would send, asks, and shows the answer.
 import { api } from './api.js';
-import { state, bus, incoming, kindOf, isLLM, isRunnable } from './state.js';
+import { state, bus, incoming, kindOf, isRunnable } from './state.js';
 import { nodeEl } from './canvas.js';
 import { AUTO } from './models.js';
 
@@ -47,8 +47,10 @@ async function flush() {
   for (const [id, sig] of want) { const node = state.nodes[id]; if (!node || answers.has(sig) || asked.has(sig)) continue; asked.add(sig); items.push({ key: sig, ...JSON.parse(sig) }); }
   if (items.length) {
     try {
-      const r = await api.estimate(items.slice(0, 200));
-      for (const it of items) answers.set(it.key, (r.results && r.results[it.key]) || null);
+      const sent = items.slice(0, 200); // the most the server takes in one go; the rest are asked for next
+      const r = await api.estimate(sent);
+      for (const it of sent) answers.set(it.key, (r.results && r.results[it.key]) || null);
+      if (items.length > sent.length && !timer) timer = setTimeout(flush, 300);
       if (answers.size > MAX_KEPT) for (const k of [...answers.keys()].slice(0, answers.size - MAX_KEPT)) answers.delete(k);
     } catch { /* the server is busy or out of date: the figure stays as it was and is asked for again on the next change */ }
   }
