@@ -334,7 +334,7 @@ async function finishLLM(node, tidy) {
   for (;;) {
     let j;
     try { j = await api.job(node.data.pendingJob); failures = 0; }
-    catch (e) { if (e.code === 'NO_JOB' || ++failures > 20) throw new Error(e.code === 'NO_JOB' ? 'This run is no longer tracked by the server.' : e.message); await sleep(POLL_MS); continue; }
+    catch (e) { if (e.code === 'OFFLINE') { await sleep(POLL_MS); continue; } if (e.code === 'NO_JOB' || ++failures > 20) throw new Error(e.code === 'NO_JOB' ? 'This run is no longer tracked by the server.' : e.message); await sleep(POLL_MS); continue; }
     if (j.status === 'completed') {
       node.data.output = tidy ? tidy((j.text || '').trim()) : (j.text || '').trim();
       node.data.status = 'done'; delete node.data.pendingJob;
@@ -461,8 +461,11 @@ async function pollAll(node) {
     if (!first) { await Promise.race([sleep(POLL_MS), new Promise((r) => wakers.set(node.id, r))]); wakers.delete(node.id); } first = false;
     await Promise.all(pending().map(async (r) => {
       try {
-        const j = await api.job(r.jobId);
+        const j = await api.job(r.jobId, r.again);
         if (!j) return;
+        delete r.again; delete r.was;
+        if (j.note) r.note = j.note; else delete r.note;
+        if (j.lost) r.lost = true; else delete r.lost;
         r.status = j.status || r.status;
         if (j.result_url) r.url = j.result_url;
         if (j.error) r.error = j.error;
@@ -475,7 +478,9 @@ async function pollAll(node) {
         }
         failures = 0;
       } catch (e) {
-        if (e.code === 'NO_JOB') { r.status = 'error'; r.error = 'No longer tracked by the server.'; }
+        if (e.code === 'NO_JOB') { r.status = 'failed'; r.error = r.was || 'Lepton no longer has a record of this run.'; delete r.again; delete r.was; delete r.note; }
+        // Lepton itself is closed. The run goes on at the provider, so this waits for as long as it takes.
+        else if (e.code === 'OFFLINE') r.note = 'Lepton isn’t running. Start it again and this run carries on: the provider is still working on it.';
         else if (++failures > 20) { r.status = 'error'; r.error = e.message; }
       }
     }));
@@ -485,7 +490,10 @@ async function pollAll(node) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// After a reload, pick up any jobs that were still running.
+// After a reload, pick up any jobs that were still running, and ask once more about any that were given up on because
+// nothing answered (the provider may well have finished them since).
+const askedAgain = new Set();
+const givenUp = (r) => r.jobId && !r.url && (r.status === 'error' || r.lost) && !askedAgain.has(r.jobId);
 export function resumeAll() {
   for (const node of Object.values(state.nodes)) {
     if (inflight.has(node.id)) continue; // already being watched
@@ -500,10 +508,11 @@ export function resumeAll() {
       continue;
     }
     if (!isGen(node)) continue;
+    for (const r of (node.data.results || []).filter(givenUp)) { askedAgain.add(r.jobId); r.was = r.error; r.again = true; r.status = 'in_progress'; delete r.error; delete r.lost; }
     const open = (node.data.results || []).filter((r) => r.jobId && !TERMINAL.has(r.status));
     if (!open.length) continue;
     const p = (async () => {
-      node.data.status = 'running'; bus.emit('status', node.id);
+      node.data.status = 'running'; node.data.error = null; bus.emit('status', node.id);
       try {
         await pollAll(node);
         const stoppedSome = node.data.results.some((r) => r.stoppedByUser);
@@ -511,7 +520,7 @@ export function resumeAll() {
         const ok = node.data.results.filter((r) => r.status === 'completed' && r.url);
         if (stoppedSome && !ok.length) { settleStopped(node); return; }
         node.data.status = ok.length ? 'done' : 'error';
-        node.data.error = ok.length ? null : 'Generation failed.';
+        node.data.error = ok.length ? null : (node.data.results.find((r) => r.error)?.error || 'Generation failed.');
         if (node.data.results[node.data.selected]?.status !== 'completed') node.data.selected = Math.max(0, node.data.results.findIndex((r) => r.status === 'completed'));
         bus.emit('status', node.id); bus.emit('results', node.id); bus.emit('generated', node.id); save(true);
       } catch (e) { node.data.status = 'error'; node.data.error = e.message; bus.emit('status', node.id); }

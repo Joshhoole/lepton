@@ -83,7 +83,7 @@ async function verify(key) {
   if (!parse(key).key) return { ok: false, error: 'Paste the API key from fal.ai → Keys.' };
   try { await fetchJson(`${QUEUE}/fal-ai/flux/dev/requests/00000000-0000-0000-0000-000000000000/status`, { headers: hdr(key), timeoutMs: 20000 }); return { ok: true }; }
   catch (e) {
-    if (e.code === 'API_AUTH') return { ok: false, error: 'fal.ai rejected the key.' };
+    if (e.code === 'API_AUTH') return { ok: false, error: 'fal.ai didn’t recognise this key. Copy it again from fal.ai → Keys, making sure you get all of it, or make a new key there.' };
     if (e.code === 'NETWORK') return { ok: false, error: e.message };
     return { ok: true }; // reachable and authenticated; the probe request simply does not exist
   }

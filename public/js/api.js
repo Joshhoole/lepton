@@ -6,7 +6,12 @@ async function req(method, path, body, raw) {
     if (raw) { opts.body = body; }
     else { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
   }
-  const r = await fetch(path, opts);
+  let r;
+  try { r = await fetch(path, opts); }
+  catch { // the browser's own words here ("NetworkError when attempting to fetch resource") do not say what is wrong
+    const e = new Error('Lepton itself isn’t running, so this page can’t reach it. Start it again and it reconnects by itself.');
+    e.code = 'OFFLINE'; throw e;
+  }
   let data = null;
   try { data = await r.json(); } catch { /* ignore */ }
   if (!r.ok) {
@@ -25,7 +30,7 @@ export const api = {
   models: (refresh = false) => req('GET', `/api/models${refresh ? '?refresh=1' : ''}`),
   schema: (model) => req('GET', `/api/schema?model=${encodeURIComponent(model)}`),
   generate: (job_type, params, medias, count) => req('POST', '/api/generate', { job_type, params, medias, count }),
-  job: (id) => req('GET', `/api/job?id=${encodeURIComponent(id)}`),
+  job: (id, again) => req('GET', `/api/job?id=${encodeURIComponent(id)}${again ? '&again=1' : ''}`), // again: ask afresh about a run that was given up on
   stopJobs: (ids) => req('POST', '/api/job/stop', { ids }),
   saveKey: (provider, fields) => req('POST', '/api/providers/key', { provider, fields }),
   removeKey: (provider) => req('DELETE', '/api/providers/key', { provider }),

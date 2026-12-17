@@ -450,8 +450,10 @@ showed before the run are put back.
 Every generation and LLM run is registered by the local server and given an id before the provider is called; the
 provider work runs in the background and the page polls. The id is written to the board immediately, so refreshing
 (or closing and reopening) the page while something is generating just resumes polling; nothing is re-run and no
-credits are spent twice. Job records live in `.cache/jobs.json` for seven days, so even a server restart keeps
-results that finished while it was down (provider-side jobs) or already finished (files in `uploads/`).
+credits are spent twice. The server follows every open run on its
+own, whether or not a page is watching, and keeps its job records in `.cache/jobs.json` (a week for a finished run, two
+for an open one). Close or restart Lepton mid-run and it picks the run up again when it starts; a node left open in the
+browser waits, says why, and finishes by itself.
 
 ## What is stored where
 

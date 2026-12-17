@@ -536,6 +536,8 @@ export function renderResults(node, box) {
   const res = node.data.results || [];
   box.classList.toggle('many', res.length > 8);
   box.classList.toggle('audio-list', node.type === 'audio');
+  // Why a run is taking longer than it should: the provider, or Lepton itself, is not answering at the moment.
+  const runNote = () => { const w = res.find((r) => r.note && !r.url && !['failed', 'error', 'nsfw', 'cancelled', 'canceled'].includes(r.status)); if (w) box.appendChild(h('div', { class: 'run-note' }, w.note)); };
   if (node.type === 'audio') {
     res.forEach((r, i) => {
       let t;
@@ -548,13 +550,14 @@ export function renderResults(node, box) {
           player,
           h('button', { class: 'audio-tool', title: 'Show in folder', html: ICONS.folder, onclick: (e) => { e.stopPropagation(); bus.emit('reveal', { url: r.url, kind: 'audio', model: node.data.model }); } }),
           h('button', { class: 'audio-tool danger', title: 'Delete this result', html: ICONS.x, onclick: (e) => { e.stopPropagation(); deleteResult(node, null, i); } }));
-      } else if (r.status === 'failed' || r.status === 'nsfw' || r.status === 'cancelled' || r.status === 'canceled') {
+      } else if (r.status === 'failed' || r.status === 'error' || r.status === 'nsfw' || r.status === 'cancelled' || r.status === 'canceled') {
         t = h('div', { class: 'audio-result failed', title: r.error || r.status }, r.status === 'nsfw' ? 'Blocked' : 'Failed');
       } else {
         t = h('div', { class: 'audio-result pending', title: r.status || 'queued' }, h('span', { class: 'spinner' }), 'Generating…');
       }
       box.appendChild(t);
     });
+    runNote();
     return;
   }
   res.forEach((r, i) => {
@@ -567,13 +570,14 @@ export function renderResults(node, box) {
       t.addEventListener('dblclick', () => bus.emit('lightbox', { items: completed(node), index: completed(node).findIndex((x) => x.url === r.url), source: node.id }));
       t.appendChild(h('button', { class: 'thumb-x', title: 'Delete this result', html: ICONS.x, onclick: (e) => { e.stopPropagation(); deleteResult(node, null, i); } }));
       t.appendChild(h('button', { class: 'thumb-rv', title: 'Show in folder', html: ICONS.folder, onclick: (e) => { e.stopPropagation(); bus.emit('reveal', { url: r.url, kind: node.type, model: node.data.model }); } }));
-    } else if (r.status === 'failed' || r.status === 'nsfw' || r.status === 'cancelled' || r.status === 'canceled') {
+    } else if (r.status === 'failed' || r.status === 'error' || r.status === 'nsfw' || r.status === 'cancelled' || r.status === 'canceled') {
       t = h('div', { class: 'thumb failed', title: r.error || r.status }, r.status === 'nsfw' ? 'Blocked' : 'Failed');
     } else {
       t = h('div', { class: 'thumb pending', title: r.status || 'queued' });
     }
     box.appendChild(t);
   });
+  runNote();
 }
 export const completed = (node) => (node.data.results || []).filter((r) => r.status === 'completed' && r.url).map((r) => ({ ...r, kind: node.type, model: node.data.model }));
 

@@ -1,7 +1,18 @@
-# Lepton 0.6.4
+# Lepton 0.6.5
 
 Lepton is a private, local node canvas for AI image, video and text generation. It runs on your own computer, opens in
 your browser, and talks to the providers with your own API keys. No account, no hosting, no telemetry.
+
+## New in 0.6.5
+
+Generations now survive a disconnect, and Kie.ai errors say what to do.
+
+- **Runs carry on by themselves.** Close Lepton, restart it or lose the connection while something is generating, and
+  the result still arrives: Lepton follows every open run and picks it up again when it starts.
+- **The node tells you what it is waiting for**, then finishes without a click. Runs that had failed with a network
+  error are looked for again when you open their project.
+- **Clear Kie.ai messages.** A file Kie.ai turns away is named, with Kie's own reason. A key Kie.ai or fal.ai does not
+  recognise says where to copy it again.
 
 ## New in 0.6.4
 
@@ -92,6 +103,7 @@ how to do it with an AI assistant.
 
 ## Version history
 
+- 0.6.5 — runs carry on through a disconnect, clearer Kie.ai upload and key messages
 - 0.6.4 — HappyWan on Kie.ai, every model's settings matched to its provider, prompt-only runs on Higgsfield
   models with several input modes, costs for more models, steadier runs.
 - 0.6.3 — The cost of a run on every node and a spending history, images mentioned by name,

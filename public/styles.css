@@ -1868,3 +1868,6 @@ body.hints-on .dock-btn span { display: none; }
 .spend-usd { flex: none; color: var(--text); font-variant-numeric: tabular-nums; }
 .spend-disc { margin-top: 14px; }
 .spend-disc.open + .spend-recent { gap: 0; max-height: 260px; overflow-y: auto; }
+
+/* ---------- a run that is waiting to reconnect ---------- */
+.results .run-note { grid-column: 1 / -1; flex: 1 1 100%; font-size: var(--fs-sm); line-height: 1.4; color: var(--text-2, #a1a1a6); padding: 6px 8px; background: rgba(255, 255, 255, 0.05); border-radius: var(--r-element); }

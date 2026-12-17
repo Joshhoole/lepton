@@ -99,6 +99,15 @@ async function findModel(modelId) {
   return m;
 }
 
+// Some providers quote the key back when they refuse it, so anything that is
+// one of the saved keys, is the key being tried, or looks like a key, is taken out of a message before it is sent.
+function hideKeys(text, trying = '') {
+  let out = String(text ?? '');
+  const parts = (key) => { try { const j = JSON.parse(key); if (j && j.key) key = j.key; } catch { /* a plain key */ } return String(key || '').split(/[\s:]+/); }; // a saved key can carry model names beside it
+  for (const key of [...Object.keys(PROVIDERS).map(keyFor), trying]) for (const part of parts(key)) if (part.length >= 12) out = out.split(part).join('[key hidden]');
+  return out.replace(/\b(?:sk|rk|pk|xai)-[\w*•.…-]{6,}\w|\bAIza[\w*•.…-]{6,}/g, '[key hidden]');
+}
+
 async function providerStatus(pid) {
   const p = PROVIDERS[pid]; const key = keyFor(pid);
   const base = { id: pid, name: p.name, short: p.short, blurb: p.blurb, consoleUrl: p.consoleUrl, fields: p.fields, accepts: p.accepts, configured: !!key, fromEnv: !!key && !(readConfig().keys[pid] || '').trim() };
@@ -119,20 +128,26 @@ const TERMINAL = new Set(['completed', 'failed', 'nsfw', 'cancelled', 'canceled'
 let jobs = {};
 try { jobs = JSON.parse(fs.readFileSync(JOBS_PATH, 'utf8')); } catch { jobs = {}; }
 for (const [id, j] of Object.entries(jobs)) {
-  if (Date.now() - (j.created || 0) > 7 * 24 * 3600 * 1000) delete jobs[id];
+  // A run still open is kept for two weeks, as long as a provider may keep its result; a finished one for one.
+  if (Date.now() - (j.created || 0) > (TERMINAL.has(j.status) || !j.providerJobId ? 7 : 14) * 24 * 3600 * 1000) delete jobs[id];
   else if (!TERMINAL.has(j.status) && !j.providerJobId) { j.status = 'failed'; j.error = 'The app was restarted while this was running.'; }
 }
 let jobsTimer = null;
 function saveJobs() {
   clearTimeout(jobsTimer);
-  jobsTimer = setTimeout(() => { try { fs.mkdirSync(path.dirname(JOBS_PATH), { recursive: true }); fs.writeFileSync(JOBS_PATH, JSON.stringify(jobs)); } catch { /* ignore */ } }, 150);
+  jobsTimer = setTimeout(writeJobs, 150);
+}
+// Written beside the old file and swapped in, so being closed halfway through never leaves a list that cannot be read.
+function writeJobs() {
+  clearTimeout(jobsTimer);
+  try { fs.mkdirSync(path.dirname(JOBS_PATH), { recursive: true }); fs.writeFileSync(`${JOBS_PATH}.new`, JSON.stringify(jobs)); fs.renameSync(`${JOBS_PATH}.new`, JOBS_PATH); } catch { /* ignore */ }
 }
 function newJob(kind, provider, extra = {}) {
   const j = { id: `local:${crypto.randomUUID()}`, kind, provider, status: 'queued', created: Date.now(), ...extra };
   jobs[j.id] = j; saveJobs();
   return j;
 }
-const publicJob = (j) => ({ id: j.id, status: j.status, result_url: j.result_url || null, extra_urls: j.extra_urls || [], error: j.error || null, text: j.text, kind: j.kind, ...(j.cost && Number.isFinite(j.cost.usd) ? { cost: { usd: Number.isFinite(j.usd) ? j.usd : j.cost.usd, exact: !!j.cost.exact || Number.isFinite(j.usd), tokens: j.cost.tokens } } : {}) });
+const publicJob = (j) => ({ id: j.id, status: j.status, result_url: j.result_url || null, extra_urls: j.extra_urls || [], error: j.error || null, text: j.text, kind: j.kind, ...(j.note && !TERMINAL.has(j.status) ? { note: j.note } : {}), ...(j.lost ? { lost: true } : {}), ...(j.cost && Number.isFinite(j.cost.usd) ? { cost: { usd: Number.isFinite(j.usd) ? j.usd : j.cost.usd, exact: !!j.cost.exact || Number.isFinite(j.usd), tokens: j.cost.tokens } } : {}) });
 // Writes a finished job's cost into the spending record (pricing.js sets this once it is loaded).
 let settleJob = () => {};
 
@@ -156,7 +171,7 @@ function runGeneration(records, p, key, job_type, params, medias, n, m) {
       for (const rec of records) if (!TERMINAL.has(rec.status)) { rec.status = 'failed'; rec.error = e.message; }
     }
     for (const rec of records) { controls.delete(rec.id); settleJob(rec); }
-    saveJobs();
+    writeJobs(); // at once: the provider's id is what finds the result again if Lepton is closed now
   })();
 }
 // What a press of Stop achieved for one job. `outcome` is one of:
@@ -190,8 +205,29 @@ async function stopJob(j) {
     return { id: j.id, outcome: 'too_late', message: `${name} did not confirm the stop (${e.message}). The result may still arrive.` };
   }
 }
-async function refreshJob(j) {
-  if (TERMINAL.has(j.status) || !j.providerJobId) return j;
+// One check at a time for each run, shared by the page and by the follower below, so a result is fetched only once.
+const checking = new Map(); // local job id → the check under way
+const checkAt = new Map();  // local job id → the earliest time to ask again, after a failed check
+const checkedAt = new Map(); // local job id → when it was last asked about
+function refreshJob(j) {
+  if (TERMINAL.has(j.status) || !j.providerJobId) return Promise.resolve(j);
+  if (checking.has(j.id)) return checking.get(j.id);
+  if (Date.now() < (checkAt.get(j.id) || 0)) return Promise.resolve(j);
+  const p = askProvider(j).finally(() => { checking.delete(j.id); checkedAt.set(j.id, Date.now()); });
+  checking.set(j.id, p);
+  return p;
+}
+// Every open run is followed here, whether or not a page is watching it: with the page closed, reloaded or on another
+// project the result is still fetched, and after a restart the open runs are picked up where they were.
+function followJobs() {
+  for (const j of Object.values(jobs)) {
+    if (TERMINAL.has(j.status) || !j.providerJobId || !keyFor(j.provider)) continue;
+    const every = Date.now() - (j.created || 0) > 3600 * 1000 ? 60 * 1000 : 8 * 1000; // a page that is watching asks more often than this
+    if (Date.now() - (checkedAt.get(j.id) || 0) >= every) refreshJob(j).catch(() => {});
+  }
+}
+setInterval(followJobs, 4000).unref();
+async function askProvider(j) {
   const pid = j.provider; const p = PROVIDERS[pid];
   try {
     const r = await p.job(keyFor(pid), j.providerJobId);
@@ -199,21 +235,26 @@ async function refreshJob(j) {
     if (r.result_url) j.result_url = r.result_url;
     if (r.extra_urls) j.extra_urls = r.extra_urls;
     if (r.error) j.error = r.error;
-    delete j.failingSince; delete j.pollFails;
+    delete j.failingSince; delete j.pollFails; delete j.lastError; delete j.note; checkAt.delete(j.id);
     settleJob(j);
     saveJobs();
   } catch (e) {
-    // Usually passing (the network dropped, the provider hiccuped): keep asking, since the result is paid for. It ends
-    // only when the provider says it has no such job several times running, or when nothing but errors has come back
-    // for twenty minutes; before this, such a job spun for ever.
+    // Usually passing (the network dropped, the provider hiccuped): keep asking, less and less often, since the result
+    // is paid for. Failed checks are counted, not minutes: a computer that slept for an hour has not been trying for
+    // one. It ends when the provider says several times running that it has no such run, or after about an hour of
+    // nothing but errors, and then it is marked lost: opening the project again asks once more (see `again`).
+    const name = (p && p.name) || pid;
     j.lastError = e.message;
     j.failingSince = j.failingSince || Date.now(); j.pollFails = (j.pollFails || 0) + 1;
+    checkAt.set(j.id, Date.now() + Math.min(60, 3 * 2 ** (j.pollFails - 1)) * 1000);
+    if (j.pollFails >= 2) j.note = hideKeys(['API_AUTH', 'NO_API_KEY'].includes(e.code) ? `${name} isn’t accepting the key. Connect it again in Settings and this run carries on.` : e.code === 'API_404' ? `${name} can’t find this run at the moment. Checking again shortly.` : `Can’t reach ${name} right now (${e.message}). Still trying: the run itself is not affected.`);
     const gone = e.code === 'API_404' && j.pollFails >= 5;
-    if (gone || Date.now() - j.failingSince > 20 * 60 * 1000) {
-      j.status = 'failed';
-      j.error = gone ? `${(p && p.name) || pid} no longer has this run (${e.message}).` : `Its progress could not be read for 20 minutes (${e.message}). The result may still be at ${(p && p.name) || pid}.`;
-      settleJob(j); saveJobs();
+    if (gone || j.pollFails >= 65) {
+      j.status = 'failed'; j.lost = true;
+      j.error = hideKeys(gone ? `${name} no longer has this run (${e.message}).` : `${name} could not be reached for an hour (${e.message}). The result may still be there: reload Lepton to look for it again.`);
+      settleJob(j);
     }
+    saveJobs();
   }
   return j;
 }
@@ -596,9 +637,10 @@ const routes = {
       const key = p.parseKey(fields);
       if (!key) throw new ApiError('Paste the key first.', { code: 'BAD_KEY' });
       const check = await p.verify(key);
-      if (!check.ok) return send(res, 401, { error: `${p.name} rejected this key: ${check.error}`, code: 'API_AUTH' });
+      if (!check.ok) return send(res, 401, { error: hideKeys(String(check.error).startsWith(p.name) ? check.error : `${p.name} rejected this key: ${check.error}`, key), code: 'API_AUTH' });
       const cfg = readConfig(); cfg.keys[provider] = key; writeConfig(cfg);
       delete cache[provider];
+      for (const j of Object.values(jobs)) if (j.provider === provider) checkAt.delete(j.id); // runs waiting for a working key are asked about at once
       send(res, 200, await providerStatus(provider));
     } catch (e) { fail(res, e); }
   },
@@ -658,6 +700,8 @@ const routes = {
       if (id.startsWith('local:')) {
         const j = jobs[id];
         if (!j) return send(res, 404, { error: 'Unknown job. It may have been cleared after seven days.', code: 'NO_JOB' });
+        // A run that was given up on for want of an answer, asked about afresh.
+        if (j.lost && url.searchParams.get('again') === '1') { j.status = 'in_progress'; delete j.lost; delete j.error; delete j.pollFails; delete j.failingSince; checkAt.delete(j.id); }
         return send(res, 200, publicJob(await refreshJob(j)));
       }
       const pid = providerOf(id); // jobs created before the registry existed
@@ -954,4 +998,5 @@ function listen(port, attempt = 0) {
     }
   });
 }
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { writeJobs(); process.exit(0); });
 listen(PORT);

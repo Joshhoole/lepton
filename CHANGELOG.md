@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.5 — 2026-12-17
+
+- **Generations carry on through a disconnect.** A run is no longer lost when Lepton is closed, restarted or loses its connection while the provider is working.
+  - Lepton follows every open run itself, whether or not its page is open, and picks up where it left off when it starts again.
+  - The node waits and says why ("Lepton isn't running", "Can't reach Kie.ai right now", "isn't accepting the key"), then finishes by itself.
+  - Runs that had failed with a network error are looked for again when their project is opened.
+  - A failed result says so instead of showing a loading bar.
+- **Kie.ai uploads say what went wrong.** When Kie.ai turns a file away, the node now names the file and gives Kie's own reason, instead of "did not return a link for the uploaded file". A result whose download is interrupted is fetched again.
+- **Clearer message when Kie.ai or fal.ai doesn't recognise a key.** It says so once and tells you where to copy the key again.
+
 ## 0.6.4 — 2026-12-08
 
 - **HappyWan on Kie.ai.** Two new video models, HappyWan and HappyWan Prime, in the model list under their own heading. One model does all of it: text to video, a start frame, an end frame or both, references (up to 50 pictures, 10 clips and 10 sounds), editing a clip and extending one. 480P, 720P or 1080P, 2 to 45 seconds, with or without sound, in six shapes or Adaptive, which follows what is connected. **Connected video** (under Advanced) says what a connected clip is for: Auto, Use as a reference, Edit it, or Extend it. An edit keeps the clip's own shape and length and an extension keeps its shape, so those are set for you. What Kie would turn away is caught on the node before anything is uploaded or spent: frames together with references, or Edit and Extend with no clip connected. Mentions are worded the way the model reads them (`@image 2` is sent as Image2). The cost figure uses Kie's price per second for the size chosen; with a clip connected it says that each second of the clip is charged as well, and for an edit it shows the rate per second, since the length is the clip's.

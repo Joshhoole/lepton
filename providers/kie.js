@@ -550,7 +550,7 @@ const hdr = (k) => ({ Authorization: `Bearer ${parse(k).key}` });
 // Kie answers HTTP 200 with its own code; anything but 200 there is an error.
 async function call(key, url, opts = {}) {
   const r = await fetchJson(url, { headers: hdr(key), ...opts });
-  if (r && typeof r === 'object' && 'code' in r && Number(r.code) !== 200) throw new ApiError(r.msg || `Kie.ai error ${r.code}`, { code: Number(r.code) === 401 ? 'API_AUTH' : Number(r.code) === 402 ? 'API_CREDITS' : 'API_ERROR' });
+  if (r && typeof r === 'object' && 'code' in r && Number(r.code) !== 200) throw new ApiError(r.msg || `Kie.ai error ${r.code}`, { code: Number(r.code) === 401 ? 'API_AUTH' : Number(r.code) === 402 ? 'API_CREDITS' : 'API_ERROR', status: Number(r.code) || undefined });
   return r;
 }
 
@@ -586,7 +586,7 @@ async function listModels(key, force = false) {
 async function verify(key) {
   if (!parse(key).key) return { ok: false, error: 'Paste the API key from kie.ai → API Key Management.' };
   try { const r = await call(key, `${BASE}/chat/credit`, { timeoutMs: 20000 }); return { ok: true, credits: r && r.data }; }
-  catch (e) { return { ok: false, error: e.code === 'API_AUTH' ? 'Kie.ai rejected the key.' : e.message }; }
+  catch (e) { return { ok: false, error: e.code === 'API_AUTH' ? 'Kie.ai didn’t recognise this key. Copy it again from kie.ai → API Key Management, making sure you get all of it, or make a new key there.' : e.message }; }
 }
 
 // Local files must be reachable by Kie: they go up once through its upload service, which keeps them for a day.
@@ -599,9 +599,15 @@ async function publicUrl(key, m) {
   const form = new FormData();
   form.append('file', new Blob([fs.readFileSync(f.abs)], { type: mimeOf(f.abs) }), path.basename(f.abs));
   form.append('uploadPath', 'lepton');
-  const r = await fetchJson(UPLOAD, { method: 'POST', headers: hdr(key), form, timeoutMs: 300000 });
+  // A refused upload also comes back as HTTP 200, with Kie's reason in the body: call() turns that into an error.
+  let r;
+  try { r = await call(key, UPLOAD, { method: 'POST', form, timeoutMs: 300000 }); }
+  catch (e) {
+    const why = e.code === 'API_AUTH' ? 'it didn’t accept the API key. Connect Kie.ai again in Settings with a key copied from kie.ai → API Key Management.' : e.message;
+    throw new ApiError(`Kie.ai couldn’t take the file “${path.basename(f.abs)}”: ${why}`, { code: e.code, status: e.status });
+  }
   const url = r && r.data && (r.data.downloadUrl || r.data.fileUrl);
-  if (!url) throw new ApiError('Kie.ai did not return a link for the uploaded file.');
+  if (!url) throw new ApiError(`Kie.ai did not return a link for the uploaded file.${r && r.msg ? ` It said: ${r.msg}` : ''}`);
   cache[ck] = { url, at: Date.now() };
   try { fs.writeFileSync(URL_CACHE, JSON.stringify(cache, null, 1)); } catch { /* ignore */ }
   return url;
@@ -690,7 +696,9 @@ async function generate(key, model, params, medias, count, _schema, ctl) {
 
 async function job(key, id) {
   const tid = id.replace(PREFIX, '');
-  const r = await call(key, `${BASE}/jobs/recordInfo?taskId=${encodeURIComponent(tid)}`, { timeoutMs: 30000 });
+  let r;
+  try { r = await call(key, `${BASE}/jobs/recordInfo?taskId=${encodeURIComponent(tid)}`, { timeoutMs: 30000 }); }
+  catch (e) { throw e.status === 404 || e.status === 422 ? new ApiError(e.message, { code: 'API_404', status: 404 }) : e; } // no such task
   const d = (r && r.data) || {};
   const state = String(d.state || 'waiting').toLowerCase();
   if (state === 'fail') {
@@ -701,10 +709,18 @@ async function job(key, id) {
   if (state !== 'success') return { id, status: state === 'generating' ? 'in_progress' : 'queued' };
   let urls = [];
   try { const j = typeof d.resultJson === 'string' ? JSON.parse(d.resultJson) : d.resultJson || {}; urls = j.resultUrls || j.result_urls || []; } catch { /* no result list */ }
+  if (!urls.length && d.response && Array.isArray(d.response.resultUrls)) urls = d.response.resultUrls;
   if (!urls.length) return { id, status: 'failed', error: 'No result returned' };
   // Kie keeps results for two weeks; they are copied here so they last.
   const local = [];
-  for (const u of urls) { try { const f = await localFile({ url: u }); local.push(`/uploads/${path.basename(f.abs)}`); } catch { local.push(u); } }
+  for (const u of urls) {
+    let kept = null;
+    for (let i = 0; i < 3 && !kept; i++) { // a dropped download is tried again before settling for Kie's own link
+      if (i) await new Promise((r) => setTimeout(r, 2000));
+      try { const f = await localFile({ url: u }); kept = `/uploads/${path.basename(f.abs)}`; } catch { /* again */ }
+    }
+    local.push(kept || u);
+  }
   return { id, status: 'completed', result_url: local[0], extra_urls: local.slice(1) };
 }
 
