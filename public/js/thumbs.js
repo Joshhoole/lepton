@@ -102,6 +102,24 @@ export function hoverPlay(target, v) {
     timer = setTimeout(() => { if (v.isConnected && v.paused && v.poster) rest(v); }, 4000);
   }, { signal: ac.signal });
 }
+// A clip shown as nothing but its still picture. The clip itself is made once the pointer has come to rest on `target`
+// and let go of when it leaves, so a long list of clips is a list of small pictures. One with no still yet is shown
+// as `clip` shows it.
+export function still(url, target) {
+  const whole = () => { if (!target.isConnected) return; const v = clip(url); target.prepend(v); hoverPlay(target, v); };
+  metaOf(url).then((m) => {
+    if (!m) { whole(); return; }
+    const img = document.createElement('img'); img.draggable = false; img.decoding = 'async'; img.alt = '';
+    img.addEventListener('error', () => { known.set(url, false); ac.abort(); img.remove(); whole(); }, { once: true }); // the copy has gone (the cache was cleared)
+    img.src = thumbUrl(url); target.prepend(img);
+    let timer = 0, v = null;
+    const ac = new AbortController();
+    target.addEventListener('pointerenter', () => { clearTimeout(timer); timer = setTimeout(() => { if (!target.isConnected) return; v = clip(url); img.after(v); v.play().catch(() => {}); }, 120); }, { signal: ac.signal });
+    target.addEventListener('pointerleave', () => { clearTimeout(timer); if (v) { drop(v); v = null; } }, { signal: ac.signal });
+  });
+}
+// Take a clip off the page, and let go of the file it had open.
+export function drop(v) { v.pause(); delete v.dataset.clip; v.removeAttribute('src'); v.load(); v.remove(); }
 // Back to the still, with the file let go of. Taking the address away and putting it back is what makes the browser
 // drop what it had loaded; with nothing preloaded, it is fetched again only when the clip is next played.
 function rest(v) { const url = v.dataset.clip; if (!url) return; v.removeAttribute('src'); v.load(); v.preload = 'none'; v.src = url; }

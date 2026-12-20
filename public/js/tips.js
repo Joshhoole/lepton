@@ -29,6 +29,7 @@ const HINTS = [
   ['#btn-notes', { title: 'Notes and titles', key: 'N · T', text: 'Sticky notes and large titles for planning. They are never sent to a model.', tip: 'A web address in a note or a title becomes a link.' }],
   ['#btn-upload', { title: 'Upload', key: 'U', text: 'Add images, video or audio from your computer.', tip: 'Files can also be dropped or pasted straight onto the board.' }],
   ['#btn-projects', { title: 'Projects', key: '⌘O', text: 'Save the board to a folder with all its files, or open another one.' }],
+  ['#btn-slate', { title: 'Slate', key: 'M', text: 'Every take you marked, scene by scene. Click one to go to it, drag to reorder, or download them all in folders.', tip: 'Mark a take with the slate button in the corner of a result or an uploaded video.' }],
   ['#btn-skills', { title: 'Skills', key: '⇧S', text: 'Folders of instructions and reference files that you connect to an LLM node.' }],
   ['#btn-groups', { title: 'Group tabs', key: 'G', text: 'Shows or hides the tabs on the left, one per group.', tip: 'Select nodes and press ⌘G to make a group.' }],
   // top bar, zoom, selection
@@ -49,7 +50,7 @@ const HINTS = [
   ['.port[data-dir="in"], .gport[data-dir="in"]', (el) => ({ title: named('Input', el), text: `Drop a string here from another node’s output.${el.classList.contains('multi') ? ' It takes several.' : ''}`, tip: 'Select several nodes and drag one string: they all connect.' })],
   ['.node-resize', { title: 'Resize', text: 'Drag to resize. Double-click to go back to the usual size.' }],
   ['.model-btn', { title: 'Model', text: 'The model this node uses. Click to search every model from your connected services.', tip: '“Latest only” hides versions a newer one has replaced.' }],
-  ['.gen-btn', { title: 'Run', text: 'Runs this node. What it makes is kept: a new run never overwrites the last one.', tip: 'While it is running, the same button stops it.' }],
+  ['.gen-btn', { title: 'Run', text: 'Runs this node. What it makes is kept: a new run never overwrites the last one.', tip: 'While it is running, the same button stops it, and fills to show roughly how far along it is, paced from how long that model has taken before.' }],
   ['.disclosure.history-disc', { title: 'History', text: 'Earlier runs of this node. Restore one to make it the current result again.' }],
   ['.disclosure', { title: 'Advanced', text: 'Less common settings this model offers.' }],
   ['.ref-chip', { title: 'Connected image', text: 'The prompt refers to it by its number (@image 2) or by its name. Click to mention it, right-click to rename it. Drag to reorder; × disconnects it.' }],
@@ -62,7 +63,6 @@ const HINTS = [
   ['.swatches', { title: 'Colour', text: 'The colour of this group’s panel and tab.' }],
   // settings
   ['#btn-refresh-models', { title: 'Refresh models', text: 'Asks each connected service for its current list of models.' }],
-  ['#btn-storage', { title: 'Storage', text: 'See what each project takes on disk and clear what is no longer used.' }],
   ['#btn-export', { title: 'Export', text: 'Saves this board as one file. Media is linked, not included: use Projects to keep the files too.' }],
   ['#btn-import-board', { title: 'Import', text: 'Opens a board file in place of this one.' }],
   ['#btn-clear', { title: 'Clear board', text: 'Removes every node from this board.', tip: '⌘Z brings them back.' }],

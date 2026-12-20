@@ -19,6 +19,8 @@ import { buildLinkIn, buildLinkOut } from './links.js';
 import { buildCombine, recomputeCombine } from './combine.js';
 import { api } from './api.js';
 import { refreshCost } from './cost.js';
+import { paintProgress, startProgress, loadTimings } from './progress.js';
+import { takeButton, clearHistory } from './slate.js';
 
 const container = document.getElementById('nodes');
 
@@ -203,7 +205,7 @@ function buildGen(node, body) {
   const controls = h('div', { class: 'controls', style: 'display:flex;flex-direction:column;gap:8px' });
   const results = h('div', { class: 'results' });
   const errBox = h('div', { class: 'node-error', hidden: true });
-  const btn = h('button', { class: 'gen-btn', onclick: () => bus.emit(node.data.status === 'running' ? 'stop:node' : 'run:node', node.id) }, h('span', { class: 'gen-icon', html: ICONS.play }), h('span', { class: 'gen-label' }, 'Generate'), h('span', { class: 'cost' }));
+  const btn = h('button', { class: 'gen-btn', onclick: () => bus.emit(node.data.status === 'running' ? 'stop:node' : 'run:node', node.id) }, h('span', { class: 'gen-fill' }), h('span', { class: 'gen-icon', html: ICONS.play }), h('span', { class: 'gen-label' }, 'Generate'), h('span', { class: 'gen-pct' }), h('span', { class: 'cost' }));
   const histDisc = h('button', { class: 'disclosure history-disc' }, h('span', { html: ICONS.chevron }), h('span', { class: 'history-label' }, 'History'));
   const histBody = h('div', { class: 'disclosure-body history' });
   histDisc.addEventListener('click', () => histDisc.classList.toggle('open'));
@@ -548,6 +550,7 @@ export function renderResults(node, box) {
         t = h('div', { class: `audio-result ${i === node.data.selected ? 'selected' : ''}`, title: r.prompt ? `${r.pi + 1}. ${r.prompt}` : '' },
           res.length > 1 ? h('button', { class: 'audio-pick', title: 'Use this one as the output', onclick: (e) => { e.stopPropagation(); pick(); } }, String(i + 1)) : null,
           player,
+          takeButton(node, r, 'audio-tool'),
           h('button', { class: 'audio-tool', title: 'Show in folder', html: ICONS.folder, onclick: (e) => { e.stopPropagation(); bus.emit('reveal', { url: r.url, kind: 'audio', model: node.data.model }); } }),
           h('button', { class: 'audio-tool danger', title: 'Delete this result', html: ICONS.x, onclick: (e) => { e.stopPropagation(); deleteResult(node, null, i); } }));
       } else if (r.status === 'failed' || r.status === 'error' || r.status === 'nsfw' || r.status === 'cancelled' || r.status === 'canceled') {
@@ -570,6 +573,7 @@ export function renderResults(node, box) {
       t.addEventListener('dblclick', () => bus.emit('lightbox', { items: completed(node), index: completed(node).findIndex((x) => x.url === r.url), source: node.id }));
       t.appendChild(h('button', { class: 'thumb-x', title: 'Delete this result', html: ICONS.x, onclick: (e) => { e.stopPropagation(); deleteResult(node, null, i); } }));
       t.appendChild(h('button', { class: 'thumb-rv', title: 'Show in folder', html: ICONS.folder, onclick: (e) => { e.stopPropagation(); bus.emit('reveal', { url: r.url, kind: node.type, model: node.data.model }); } }));
+      t.append(takeButton(node, r) || '');
     } else if (r.status === 'failed' || r.status === 'error' || r.status === 'nsfw' || r.status === 'cancelled' || r.status === 'canceled') {
       t = h('div', { class: 'thumb failed', title: r.error || r.status }, r.status === 'nsfw' ? 'Blocked' : 'Failed');
     } else {
@@ -606,12 +610,17 @@ export function renderHistory(node, box) {
       if (node.type === 'video') hoverPlay(t, t.querySelector('video'));
       t.addEventListener('click', () => bus.emit('lightbox', { items, index: i, source: node.id }));
       t.appendChild(h('button', { class: 'thumb-x', title: 'Delete this result', html: ICONS.x, onclick: (e) => { e.stopPropagation(); deleteResult(node, run.id, i); } }));
+      t.append(takeButton(node, r) || '');
       strip.appendChild(t);
     });
     row.append(head, strip);
     box.appendChild(row);
   }
-  const clear = h('button', { class: 'btn small danger', onclick: () => { node.data.history = []; save(true); bus.emit('history', node.id); } }, 'Clear history');
+  const clear = h('button', { class: 'btn small danger', onclick: () => {
+    const kept = clearHistory(node); // takes marked for the Slate stay
+    save(true); bus.emit('history', node.id);
+    if (kept) bus.emit('toast', { msg: `History cleared. ${kept} marked take${kept === 1 ? '' : 's'} kept.` });
+  } }, 'Clear history');
   box.appendChild(h('div', { class: 'hrun-foot' }, clear));
 }
 bus.on('history', (id) => { const n = state.nodes[id]; if (n) { renderHistory(n); renderEdges(); } });
@@ -623,16 +632,24 @@ export function updateStatus(node) {
   const btn = el.querySelector('.gen-btn');
   const err = el.querySelector('.node-error');
   const s = node.data.status;
+  const gen = isGen(node);
   el.classList.toggle('running', s === 'running');
   el.classList.toggle('error', s === 'error');
   if (st) {
-    st.className = 'node-status';
-    if (s === 'running') { st.textContent = progressText(node); }
+    st.className = 'node-status'; st.title = '';
+    if (s === 'running') { st.textContent = gen ? '' : progressText(node); }
     else if (s === 'done') { st.textContent = node.data.autoRatio ? `Done · ${node.data.autoRatio}` : 'Done'; st.classList.add('ok'); }
     else if (s === 'error') { st.textContent = 'Failed'; st.classList.add('err'); }
     else st.textContent = '';
   }
-  if (btn) {
+  // A result just arrived: the bar sweeps to 100% before the button goes back to Generate.
+  if (btn && gen && s === 'done' && btn.classList.contains('running') && !finishing.has(node.id)) {
+    btn.classList.remove('stop'); btn.classList.add('finishing'); btn.disabled = true; btn.title = '';
+    const fill = btn.querySelector('.gen-fill'); if (fill) fill.style.width = '100%';
+    btn.querySelector('.gen-pct').textContent = '100%'; btn.querySelector('.gen-label').textContent = 'Done'; btn.querySelector('.gen-icon').innerHTML = '';
+    finishing.set(node.id, setTimeout(() => { finishing.delete(node.id); btn.classList.remove('finishing', 'running'); updateStatus(node); }, 700));
+  }
+  if (btn && !(finishing.has(node.id) && s === 'done')) {
     // While it runs, the button is the way to stop it. Once the provider says it is too late, it only shows progress.
     const running = s === 'running', stoppingNow = running && isStopping(node.id), stoppable = running && !stoppingNow && canStop(node.id);
     const compiles = node.type === 'template';
@@ -643,10 +660,19 @@ export function updateStatus(node) {
     btn.title = stoppable ? 'Stop this run. If the provider has not started yet, nothing is spent.' : '';
     btn.querySelector('.gen-label').textContent = stoppingNow ? 'Stopping…' : stoppable ? (isLLM(node) ? 'Stop' : 'Stop generating') : running ? busy : compiles ? 'Compile' : isLLM(node) ? 'Run' : 'Generate';
     const icon = btn.querySelector('.gen-icon');
-    icon.innerHTML = stoppable ? ICONS.stop : running ? '<span class="spinner"></span>' : ICONS.play;
+    icon.innerHTML = stoppable ? ICONS.stop : running ? (gen ? '' : '<span class="spinner"></span>') : ICONS.play;
+    if (gen) {
+      if (running) paintProgress(node, btn, st);
+      else { const fill = btn.querySelector('.gen-fill'); if (fill) fill.style.width = '0%'; btn.querySelector('.gen-pct').textContent = ''; }
+    }
   }
   if (err) { err.hidden = !(s === 'error' && node.data.error); err.textContent = node.data.error || ''; }
 }
+const finishing = new Map(); // node id → the moment its finished bar is shown
+startProgress((n) => updateStatus(n));
+loadTimings();
+bus.on('generated', () => loadTimings());
+
 function progressText(node) {
   if (isLLM(node)) return 'Thinking…';
   const res = node.data.results || [];
@@ -860,7 +886,7 @@ function renderMedia(node, frame) {
     const badge = h('span', { class: 'badge' }, 'Video');
     const v = clip(d.url, {}, (info) => { if (!info.w) return; const fresh = d.w !== info.w || d.h !== info.h; d.w = info.w; d.h = info.h; badge.textContent = fmtDur(info.dur) ? `Video · ${fmtDur(info.dur)}` : 'Video'; if (fresh) save(); renderEdges(); });
     hoverPlay(frame, v);
-    frame.append(v, badge);
+    frame.append(v, badge, d.pending ? '' : takeButton(node, d) || '');
   } else if (d.kind === 'audio') {
     const a = h('audio', { src: d.url, controls: true, preload: 'metadata' });
     a.addEventListener('loadedmetadata', () => renderEdges());
@@ -913,8 +939,10 @@ export function renderPreview(node, grid) {
     if (r.kind === 'audio') {
       item.classList.add('audio');
       item.appendChild(h('div', { class: 'audio-wrap' }, h('span', { class: 'audio-icon', html: ICONS.audio }), h('audio', { src: r.url, controls: true, preload: 'metadata' })));
+      item.append(takeButton(src, r) || '');
       return item;
     }
+    item.append(takeButton(src, r) || '');
     if (r.kind === 'video') {
       const v = clip(r.url, {}, (info) => { if (info.w && info.h) { item.style.setProperty('--ar', `${info.w}/${info.h}`); renderEdges(); } });
       hoverPlay(item, v);

@@ -218,11 +218,10 @@ async function price(key, model, ctx) {
 
 module.exports = {
   id: 'openai', name: 'OpenAI', short: 'OpenAI',
-  blurb: 'GPT Image models, Sora video and GPT models for the LLM node (audio is transcribed; video input not supported).',
+  blurb: 'GPT Image models and GPT models for the LLM node (audio is transcribed; video input not supported).',
   consoleUrl: 'https://platform.openai.com/api-keys',
   fields: [{ name: 'key', label: 'API key', placeholder: 'Add your API key', secret: true }],
   parseKey: (f) => (f.key || '').trim(),
-  keyHint: (k) => `${k.slice(0, 7)}…${k.slice(-4)}`,
   verify, listModels, generate, job, complete, price,
   accepts: { image: true, video: false, audio: true },
 };

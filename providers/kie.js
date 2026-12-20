@@ -262,9 +262,12 @@ const ROLE_OF = {
   keyframe_urls: ['image', true], image_url: ['image', false], input_image_url: ['image', false], first_frame_url: ['start', false], start_image_url: ['start', false],
   last_frame_url: ['end', false], end_image_url: ['end', false], tail_image_url: ['end', false],
   video_url: ['video', false], input_video_url: ['video', false], video_urls: ['video', true], reference_video_urls: ['video', true],
-  audio_url: ['audio', false], reference_audio_urls: ['audio', true], element_input_audio_urls: ['audio', true],
+  audio_url: ['audio', false], audio_urls: ['audio', true], reference_audio_urls: ['audio', true], element_input_audio_urls: ['audio', true],
   // Spellings a few models use on their own (Recraft: "image"; PixVerse transition: "first_frame_image_url"; Wan 2.7 and HappyHorse: "reference_image").
   image: ['image', false], reference_image: ['image', true], reference_video: ['video', true], first_frame_image_url: ['start', false], last_frame_image_url: ['end', false],
+  // The other plain spellings, so that a new family (Meta's Muse, not on Kie when this was written) arrives with its inputs whatever Kie calls them.
+  reference_images: ['image', true], reference_videos: ['video', true], reference_audio: ['audio', true], reference_audios: ['audio', true],
+  start_frame_url: ['start', false], end_frame_url: ['end', false], source_video_url: ['video', false],
 };
 // A few of Kie's pages print their example spaced out (" image_url ": " 16 : 9 "). Names and short values are closed up again,
 // or the field is not recognised and the model shows without its inputs.
@@ -970,7 +973,6 @@ module.exports = {
     const models = String(f.models || '').split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
     return JSON.stringify({ key, models });
   },
-  keyHint: (k) => { const p = parse(k); return `${p.key.slice(0, 6)}…${p.key.slice(-4)}`; },
   verify, listModels, generate, job,
   accepts: { image: true, video: true, audio: true },
   _test: { listPages, readPage, scrapeCatalogue, fromExample, dialogueOf, VOICES, features, pricesByModel, priceRows, catalogueSpecs: async () => { specCache = await catalogueSpecs(); return specCache; } },

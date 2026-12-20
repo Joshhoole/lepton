@@ -191,7 +191,7 @@ bus.on('tool', setTool);
 // Esc puts the tool away, unless something is open on top of the canvas (that closes first).
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || tool === 'select' || isTyping(e.target)) return;
-  if (['#dialog', '#markup', '#editor', '#lightbox', '#guide', '#storage', '#settings', '#quickadd'].some((s) => { const x = $(s); return x && !x.hidden; })) return;
+  if (['#dialog', '#markup', '#editor', '#lightbox', '#guide', '#settings', '#quickadd'].some((s) => { const x = $(s); return x && !x.hidden; })) return;
   e.stopImmediatePropagation(); e.preventDefault(); setTool('select');
 }, true);
 setTool('select');

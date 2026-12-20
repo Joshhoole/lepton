@@ -8,6 +8,7 @@ function cloneData(n) {
   const d = JSON.parse(JSON.stringify({ ...n.data, schema: undefined }));
   if (isGen(n)) { d.results = []; d.history = []; d.selected = 0; d.status = 'idle'; d.error = null; delete d.runMeta; delete d.autoRatio; }
   if (isLLM(n)) { d.status = 'idle'; d.error = null; delete d.pendingJob; }
+  delete d.slate; // a Media node's mark (slate.js) stays with the one that was marked
   return d;
 }
 

@@ -1,7 +1,26 @@
-# Lepton 0.6.5
+# Lepton 0.7.0
 
 Lepton is a private, local node canvas for AI image, video and text generation. It runs on your own computer, opens in
 your browser, and talks to the providers with your own API keys. No account, no hosting, no telemetry.
+
+## New in 0.7.0
+
+A progress bar while things are made, Meta's Muse models, the Slate for marking takes, and Settings in one window.
+
+- **Progress on the Generate button.** While a picture, video or sound is being made, the button fills with a
+  percentage, paced from how long that model has taken for you before. It reaches about 90% around the usual time and
+  fills to 100% when the result arrives. The node shows the time so far, and long runs say what is usual.
+- **Meta Muse Image 2 and Muse Video 2** with a fal.ai key: pictures and edits with up to 10 references, and 4 to 30
+  second video with sound from text, a start frame, references or an existing clip. Voice and music clips can be
+  connected as references, and `@image 1` / `@audio 1` in a prompt are passed on the way Muse expects.
+- **The Slate.** Mark any result, or any video you uploaded, as **Good**, **Maybe** or **So-so**. The Slate (`M`)
+  files every take by scene with V1, V2, V3 numbers; click a take to go to it, drag takes and scenes into order,
+  and download one scene or all of them as a zip with a folder per scene, ready for an editor.
+- **Grab a frame from a video.** In the viewer, pause and press **Grab frame** (`G`): the frame lands on the board
+  at full size, ready to generate from. `,` and `.` step a frame; `F` fills the screen.
+- **Settings is a window**, with Connections, Spending, Storage, General and Shortcuts each in its own section. No part
+  of a saved key is ever shown.
+- **Bigger downloads.** A zip can pass 4 GB, and Lepton keeps answering while it is made.
 
 ## New in 0.6.5
 
@@ -64,11 +83,12 @@ how to do it with an AI assistant.
   undo anything with ⌘Z. Paste text to get a Prompt node; paste or drop images, video and audio to get Media.
 - Resizable Media, Preview, Compare and Note nodes, with a minimum size so nothing spills out.
 - Scissors and a pen at the left end of the dock; snapping to other nodes and to a grid; Tidy up.
+- Grab a frame from any video in the viewer and put it on the board as a picture.
 - ⇧A quick add, single-key shortcuts for every node type, and a shortcuts list in Settings.
 
 ### Providers, with your keys
 - Higgsfield (Seedance, Kling, Wan, Soul, Grok Imagine, LTX, MiniMax, PixVerse and the rest of the catalogue),
-  Google Gemini (Nano Banana image models, Veo video, Gemini text), OpenAI (GPT Image, Sora, GPT text), Anthropic
+  Google Gemini (Nano Banana image models, Veo video, Gemini text), OpenAI (GPT Image, GPT text), Anthropic
   (Claude text), Kie.ai and fal.ai.
 - Model lists come live from each provider, so new models appear as soon as they are published. One entry per model;
   input modes (text, image, reference) are chosen automatically from what you connect.
@@ -80,6 +100,7 @@ how to do it with an AI assistant.
 ### Generation that doesn't lose work
 - Every run is tracked by the local server: refresh or close the page mid-generation and it resumes, with no credits
   spent twice.
+- A progress bar on the Generate button, paced from how long each model takes for you.
 - Generation history on every Image and Video node: past runs are kept, restorable and deletable, and the active run
   is what feeds the next node.
 - Auto aspect ratio: a ratio or shape word in the prompt wins, otherwise a connected image sets the shape.
@@ -97,12 +118,16 @@ how to do it with an AI assistant.
 ### Comparing and delivering
 - Compare node: two images or videos under a slider, side by side, overlaid or as a difference, with synced video
   playback.
+- The Slate: mark takes Good, Maybe or So-so, see them by scene, put them in order and download them as a zip with
+  a folder per scene.
 - Select nodes and download everything they hold as one .zip.
 - Projects save to plain folders (`project.json` + `media/`) that you can back up, move or share; media is copied in
   so a project stays complete after provider links expire, and unsaved changes are never dropped silently.
 
 ## Version history
 
+- 0.7.0 — Progress bar on the Generate button, Meta Muse Image 2 and Muse Video 2, the Slate, grab a frame from a
+  video, Settings as a window, bigger downloads.
 - 0.6.5 — runs carry on through a disconnect, clearer Kie.ai upload and key messages
 - 0.6.4 — HappyWan on Kie.ai, every model's settings matched to its provider, prompt-only runs on Higgsfield
   models with several input modes, costs for more models, steadier runs.

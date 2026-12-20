@@ -50,8 +50,8 @@ export const valueLabel = (v) => (v in VALUE_LABELS ? VALUE_LABELS[v] : String(v
 // ---------- live catalogue ----------
 let modelList = [];
 const schemas = new Map();
-const LS_MODELS = 'lepton.models.v1', LS_SCHEMAS = 'lepton.schemas.v8'; // v8: every model's choices re-read from its provider (a list kept from before would still offer what the model does not take)
-try { for (const k of ['lepton.schemas.v1', 'lepton.schemas.v2', 'lepton.schemas.v3', 'lepton.schemas.v4', 'lepton.schemas.v5', 'lepton.schemas.v6', 'lepton.schemas.v7']) localStorage.removeItem(k); } catch { /* ignore */ }
+const LS_MODELS = 'lepton.models.v1', LS_SCHEMAS = 'lepton.schemas.v9'; // v9: sound references. v8: every model's choices re-read from its provider (a list kept from before would still offer what the model does not take)
+try { for (const k of ['lepton.schemas.v1', 'lepton.schemas.v2', 'lepton.schemas.v3', 'lepton.schemas.v4', 'lepton.schemas.v5', 'lepton.schemas.v6', 'lepton.schemas.v7', 'lepton.schemas.v8']) localStorage.removeItem(k); } catch { /* ignore */ }
 
 try { const m = JSON.parse(localStorage.getItem(LS_MODELS) || 'null'); if (Array.isArray(m)) modelList = m; } catch { /* ignore */ }
 try { const s = JSON.parse(localStorage.getItem(LS_SCHEMAS) || '{}'); for (const [k, v] of Object.entries(s)) schemas.set(k, v); } catch { /* ignore */ }

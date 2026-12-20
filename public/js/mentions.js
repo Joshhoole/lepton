@@ -120,7 +120,8 @@ export function parseMentions(text) {
 }
 
 // ---------- run time: check every mention, then phrase it the way the model expects ----------
-const styleFor = (node) => (node.type === 'video' && String(node.data.model || '').startsWith('hf:') ? 'at' : node.type === 'image' || node.type === 'video' ? 'plain' : 'keep');
+// Muse Video knows its references as "@Image1", one word.
+const styleFor = (node) => (node.type === 'video' && /^(fal|kie):.*\bmuse-video/.test(String(node.data.model || '')) ? 'tag' : node.type === 'video' && String(node.data.model || '').startsWith('hf:') ? 'at' : node.type === 'image' || node.type === 'video' ? 'plain' : 'keep');
 const labelOf = (t) => (t.n ? `${cap(t.kind)} ${t.n}` : cap(t.tag));
 export function resolveMentions(node, text, { lenient = false } = {}) {
   const found = parseMentions(text);
@@ -144,7 +145,7 @@ export function resolveMentions(node, text, { lenient = false } = {}) {
   let out = '', at = 0;
   found.forEach((m, i) => {
     const t = hits[i];
-    out += src.slice(at, m.index) + (style === 'keep' ? (m.name ? `@${t.tag}` : m.raw) : !t.n ? `the ${t.tag}` : style === 'at' ? `@${cap(t.kind)} ${t.n}` : `${t.kind} ${t.n}`);
+    out += src.slice(at, m.index) + (style === 'keep' ? (m.name ? `@${t.tag}` : m.raw) : !t.n ? `the ${t.tag}` : style === 'tag' ? `@${cap(t.kind)}${t.n}` : style === 'at' ? `@${cap(t.kind)} ${t.n}` : `${t.kind} ${t.n}`);
     at = m.index + m.length;
   });
   return { text: out + src.slice(at), used: true, labels };

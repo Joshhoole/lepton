@@ -1,5 +1,5 @@
 // Projects sidebar: open, save, save-as, rename, reveal. A project is a folder with project.json + media/.
-import { state, bus, save, exportBoard, applyBoard, boardHash, removeNodes } from './state.js';
+import { state, bus, save, exportBoard, applyBoard, boardHash, removeNodes, blankNotes } from './state.js';
 import { applyView, fitToView } from './canvas.js';
 import { mountAll } from './nodes.js';
 import { api } from './api.js';
@@ -102,7 +102,7 @@ function promptSaveAs() { showForm('Save', state.project ? `${state.project.name
 async function promptNew() {
   if (!(await settleUnsaved())) return;
   showForm('Create', 'Untitled project', async (name) => {
-    removeNodes(Object.keys(state.nodes)); state.groups = {}; state.strokes = []; bus.emit('strokes'); state.selGroup = null; bus.emit('groups:render');
+    removeNodes(Object.keys(state.nodes)); state.groups = {}; state.strokes = []; bus.emit('strokes'); state.notes = blankNotes(); bus.emit('notes'); state.slateOrder = []; state.selGroup = null; bus.emit('groups:render');
     state.view = { x: 0, y: 0, z: 1 }; applyView(); state.name = name;
     bus.emit('history:reset'); // a new project: ⌘Z does not reach back into the last one
     $('#board-name').textContent = name; $('#empty').hidden = false;
@@ -152,11 +152,13 @@ function adopt(r, msg, { announce = true, live = [] } = {}) {
   const view = { ...state.view };
   const keep = [...new Set([...live, ...running()])].map((id) => state.nodes[id]).filter(Boolean);
   bus.emit('history:adopting'); // the same board coming back: undo carries on across a save
+  const { notes, slateOrder } = state; // the board's notes and the Slate's order go on as they are: something may have been written or moved since the save began
   applyBoard({ ...r.board, view, name: r.name });
+  const saved = { notes: state.notes, slateOrder: state.slateOrder }; Object.assign(state, { notes, slateOrder });
   for (const n of keep) if (state.nodes[n.id]) state.nodes[n.id] = n;
   state.project = { id: r.id, path: r.path, name: r.name, savedAt: r.savedAt };
   mountAll(); bus.emit('groups:render'); bus.emit('models');
-  state.project.savedHash = boardHash(); state.dirty = false;
+  Object.assign(state, saved); state.project.savedHash = boardHash(); Object.assign(state, { notes, slateOrder }); state.dirty = false;
   save(true); bus.emit('project');
   if (msg) toast(msg, 'ok');
   refresh();
@@ -187,7 +189,7 @@ export function adoptBoard(board) {
 }
 // The open project was archived: its folder is gone, so start from an empty board.
 export function closeArchived() {
-  removeNodes(Object.keys(state.nodes)); state.groups = {}; state.strokes = []; bus.emit('strokes'); state.selGroup = null; bus.emit('groups:render');
+  removeNodes(Object.keys(state.nodes)); state.groups = {}; state.strokes = []; bus.emit('strokes'); state.notes = blankNotes(); bus.emit('notes'); state.slateOrder = []; state.selGroup = null; bus.emit('groups:render');
   state.project = null; state.dirty = false; state.name = 'Untitled board'; $('#board-name').textContent = state.name; $('#empty').hidden = false;
   bus.emit('history:reset');
   save(true); bus.emit('project');

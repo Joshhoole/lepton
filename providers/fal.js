@@ -19,6 +19,8 @@ const DEFAULT_MODELS = [
   'fal-ai/veo3.1', 'fal-ai/veo3.1/image-to-video', 'fal-ai/kling-video/v3/pro/text-to-video', 'fal-ai/kling-video/v3/pro/image-to-video',
   'fal-ai/kling-video/v2.5-turbo/pro/image-to-video', 'fal-ai/bytedance/seedance/v1/pro/text-to-video', 'fal-ai/bytedance/seedance/v1/pro/image-to-video',
   'fal-ai/minimax/hailuo-2.3/pro/image-to-video', 'fal-ai/wan/v2.7/text-to-video', 'fal-ai/ltx-2/text-to-video', 'fal-ai/topaz/upscale/video',
+  'meta/muse-image-2', 'meta/muse-image-2/edit', 'meta/muse-video-2/text-to-video', 'meta/muse-video-2/image-to-video',
+  'meta/muse-video-2/reference-to-video', 'meta/muse-video-2/video-to-video', 'meta/muse-video-2/continue-video',
 ];
 
 function parse(key) {
@@ -32,7 +34,9 @@ let schemaCache = null;
 function readSchemas() { if (schemaCache) return schemaCache; try { schemaCache = JSON.parse(fs.readFileSync(SCHEMA_CACHE, 'utf8')); } catch { schemaCache = {}; } return schemaCache; }
 function writeSchemas() { try { fs.mkdirSync(path.dirname(SCHEMA_CACHE), { recursive: true }); fs.writeFileSync(SCHEMA_CACHE, JSON.stringify(schemaCache)); } catch { /* ignore */ } }
 const SCHEMA_TTL = 7 * 24 * 3600 * 1000;
+const SCHEMA_V = 2; // 2: sound references (Muse Video 2). A description read before is read again at once.
 
+const MUSE_SHAPES = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '5:4', '4:5', '21:9'];
 const first = (p, k) => (p[k] !== undefined ? p[k] : (p.anyOf || p.oneOf || []).map((x) => x[k]).find((v) => v !== undefined));
 const typeOf = (p) => { const t = first(p, 'type'); if (Array.isArray(t)) return t.find((x) => x !== 'null') || 'string'; if (t) return t; return first(p, 'enum') ? 'string' : 'string'; };
 function convert(id, api) {
@@ -50,11 +54,15 @@ function convert(id, api) {
     if (/^(end_image_url|tail_image_url|last_frame_url|last_image_url)$/.test(name)) { medias.push({ role: 'end_image', param: name, multi: false }); continue; }
     if (/^(image_url|input_image_url|reference_image_url)$/.test(name)) { medias.push({ role: type === 'video' ? 'start_image' : 'image', param: name, multi: false, required: req.has(name) }); continue; }
     if (/^(video_url|input_video_url)$/.test(name)) { medias.push({ role: 'video', param: name, multi: false, required: req.has(name) }); continue; }
-    if (/^video_urls$/.test(name)) { medias.push({ role: 'video', param: name, multi: true, max: p.maxItems || 4 }); continue; }
+    if (/^(video_urls|reference_video_urls)$/.test(name)) { medias.push({ role: 'video', param: name, multi: true, max: p.maxItems || 4, required: req.has(name) }); continue; }
     if (/^audio_url$/.test(name)) { medias.push({ role: 'audio', param: name, multi: false }); continue; }
+    if (/^(audio_urls|reference_audio_urls)$/.test(name)) { medias.push({ role: 'audio', param: name, multi: true, max: p.maxItems || 4, required: req.has(name) }); continue; }
     if (/_url$/.test(name) || t === 'object') continue; // masks, loras and the like are not something a node can feed
     const out = { name, type: t === 'array' ? 'array[string]' : t, required: req.has(name) };
     const en = first(p, 'enum'); if (en && en.length) out.enum = en;
+    // Muse Image takes any shape from 1:4 to 4:1 and so lists none: the usual ones are offered. Its image_size says the
+    // same thing a second way and overrules the shape, so only the shape is shown.
+    if (/^meta\/muse-image/.test(id)) { if (name === 'image_size') continue; if (name === 'aspect_ratio' && !out.enum) out.enum = MUSE_SHAPES; }
     const d = first(p, 'default'); if (d !== undefined && d !== null) out.default = d;
     const mn = first(p, 'minimum'), mx = first(p, 'maximum'); if (mn !== undefined) out.min = mn; if (mx !== undefined) out.max = mx;
     const ml = first(p, 'maxLength'); if (ml) out.maxLength = ml;
@@ -62,16 +70,17 @@ function convert(id, api) {
   }
   // Short, readable names: "fal-ai/kling-video/v3/pro/image-to-video" → "Kling Video v3 Pro · Image to video"
   const segs = id.replace(/^fal-ai\//, '').split('/');
-  const task = /^(text|image|video|reference)-to-(image|video)$|^edit$|^upscale$/.test(segs[segs.length - 1]) ? segs.pop() : '';
+  const task = /^(text|image|video|reference)-to-(image|video)$|^edit$|^upscale$|^continue-video$/.test(segs[segs.length - 1]) ? segs.pop() : '';
   const name = segs.map((s) => s.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\bV(\d)/g, 'v$1')).join(' ') + (task ? ` · ${task.replace(/-/g, ' ').replace(/^\w/, (c) => c.toUpperCase())}` : '');
   return { job_type: PREFIX + id, display_name: name, description: '', type, provider: 'fal', slug: id, params, medias, outputs: outProps };
 }
 async function describe(id) {
   const cache = readSchemas();
-  if (cache[id] && Date.now() - cache[id].at < SCHEMA_TTL) return cache[id].model;
+  const have = cache[id];
+  if (have && have.v === SCHEMA_V && Date.now() - have.at < SCHEMA_TTL) return have.model;
   const api = await fetchJson(`https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=${encodeURIComponent(id)}`, { timeoutMs: 20000 });
   const model = convert(id, api);
-  cache[id] = { at: Date.now(), model }; writeSchemas();
+  cache[id] = { at: Date.now(), v: SCHEMA_V, model }; writeSchemas();
   return model;
 }
 async function listModels(key) {
@@ -195,7 +204,9 @@ async function price(key, model, ctx) {
   if (/^second$/.test(unit)) {
     const secs = parseFloat(params.duration !== undefined && params.duration !== '' ? params.duration : def && def.default);
     if (!(secs > 0)) return { usd: p.price, per: 'second', basis: 'by the second' };
-    return { usd: p.price * secs, basis: `${secs} s`, rate: `$${p.price} a second` };
+    // Muse Video 2 also charges for each second of a clip handed to it, whose length is not known here.
+    const clip = /^meta\/muse-video/.test(id) && ((ctx.roles || {}).video || 0) > 0;
+    return { usd: p.price * secs, ...(clip ? { approx: true } : {}), basis: `${secs} s${clip ? `, plus $${p.price} for each second of the connected video` : ''}`, rate: `$${p.price} a second` };
   }
   // One price per result. fal adjusts some of these for size and length, which its list does not spell out.
   if (/^(image|video|request|generation|unit|audio|output)$/.test(unit)) return { usd: p.price, ...(model.type === 'video' ? { approx: true } : {}), basis: `one ${unit === 'unit' || unit === 'request' || unit === 'generation' || unit === 'output' ? 'run' : unit}`, rate: `$${p.price} per ${unit}` };
@@ -205,7 +216,7 @@ async function price(key, model, ctx) {
 module.exports = {
   cancel, price,
   id: 'fal', name: 'fal.ai', short: 'fal',
-  blurb: 'Nano Banana, Flux, Seedream, Veo, Kling, Seedance, Hailuo, Wan, LTX, Topaz upscaling and any other model id from fal.ai.',
+  blurb: 'Nano Banana, Muse, Flux, Seedream, Veo, Kling, Seedance, Hailuo, Wan, LTX, Topaz upscaling and any other model id from fal.ai.',
   consoleUrl: 'https://fal.ai/dashboard/keys',
   fields: [
     { name: 'key', label: 'API key', placeholder: 'Add your API key', secret: true },
@@ -217,7 +228,6 @@ module.exports = {
     const models = String(f.models || '').split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
     return JSON.stringify({ key, models });
   },
-  keyHint: (k) => { const p = parse(k); return `${p.key.slice(0, 6)}…${p.key.slice(-4)}`; },
   verify, listModels, generate, job,
   accepts: { image: true, video: true, audio: true },
 };

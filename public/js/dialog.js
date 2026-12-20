@@ -36,3 +36,14 @@ export const askSave = (name) => ask({
   message: 'Your changes will be lost if you don’t save them.',
   buttons: [{ label: 'Save', kind: 'primary', value: 'save' }, { label: 'Don’t save', kind: 'danger', value: 'discard' }, { label: 'Cancel', value: 'cancel' }],
 });
+
+// A window that covers the board keeps the Tab key to itself: from its last control back to its first, and round again.
+export function keepFocus(panel) {
+  panel.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || e.altKey || e.metaKey || e.ctrlKey) return;
+    const all = [...panel.querySelectorAll('button, a[href], input, select, textarea, [tabindex="0"]')].filter((x) => !x.disabled && x.tabIndex >= 0 && x.offsetParent !== null);
+    if (!all.length) return;
+    const first = all[0], last = all[all.length - 1], at = document.activeElement;
+    if (e.shiftKey ? at === first || at === panel : at === last) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+  });
+}

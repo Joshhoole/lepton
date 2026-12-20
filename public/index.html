@@ -118,6 +118,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h4l2 2.5h6a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 18 19.5H6A2.5 2.5 0 0 1 3.5 17z"/></svg>
       <span>Projects</span>
     </button>
+    <button class="dock-btn" id="btn-slate" title="Slate (M)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5h16V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 10.5 3.3 7.6a1.4 1.4 0 0 1 1-1.7l13-3.3a1.4 1.4 0 0 1 1.7 1l.6 2.4z"/><path d="m8.2 5 2.1 3.9M13 3.8l2.1 3.9"/></svg>
+      <span>Slate</span>
+    </button>
     <button class="dock-btn" id="btn-skills" title="Skills (⇧S)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 18A2.5 2.5 0 0 1 6.5 15.5H19"/><path d="M9 7.5h6M9 11h4"/></svg>
       <span>Skills</span>
@@ -223,6 +227,10 @@
     <button class="lightbox-info-btn" id="lb-info" title="About this picture (I)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="0.6" fill="currentColor"/></svg>
     </button>
+    <button class="lightbox-full-btn" id="lb-full" title="Full screen (F)">
+      <svg class="go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      <svg class="back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
+    </button>
     <aside class="lightbox-info" id="lb-panel" hidden></aside>
     <button class="lightbox-nav prev" id="lb-prev" title="Previous (←)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
@@ -233,10 +241,15 @@
     <div class="lightbox-stage" id="lb-stage"></div>
     <div class="lightbox-bar">
       <div class="lightbox-meta" id="lb-meta"></div>
+      <div class="lightbox-take" id="lb-take" hidden></div>
       <div class="lightbox-actions">
         <button id="lb-import" class="btn primary">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
           Import to board
+        </button>
+        <button id="lb-frame" class="btn" title="Put the frame on screen on the board as a picture (G). Pause first, and , or . steps one frame.">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="12.5" r="3.2"/></svg>
+          <span>Grab frame</span>
         </button>
         <button id="lb-crop" class="btn" title="Crop this image">Crop</button>
         <button id="lb-markup" class="btn" title="Draw on this image and add the result to the board">Draw on it</button>
@@ -244,6 +257,15 @@
         <button id="lb-download" class="btn">Download</button>
         <button id="lb-open" class="btn">Open original</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Slate: the takes that were marked, a folder for each scene (slate.js) -->
+  <div class="slate" id="slate" hidden>
+    <div class="slate-backdrop"></div>
+    <div class="slate-panel" role="dialog" aria-modal="true" aria-labelledby="slate-title" tabindex="-1">
+      <div class="slate-head" id="slate-head"></div>
+      <div class="slate-body" id="slate-body"></div>
     </div>
   </div>
 
@@ -261,124 +283,145 @@
     </div>
   </div>
 
-  <!-- Settings sheet -->
-  <div class="sheet" id="settings" hidden>
-    <div class="sheet-backdrop" data-close></div>
-    <div class="sheet-panel">
-      <div class="sheet-head">
-        <h2>Settings</h2>
-        <button class="icon-btn" data-close title="Close">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
-        </button>
+  <!-- Settings: a window with a list of sections (settings.js) -->
+  <div class="settings" id="settings" hidden>
+    <div class="settings-backdrop" data-close></div>
+    <div class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1">
+      <div class="settings-side">
+        <h2 id="settings-title">Settings</h2>
+        <div class="settings-nav" role="tablist" aria-orientation="vertical" aria-labelledby="settings-title">
+          <button type="button" role="tab" id="settings-tab-connections" data-tab="connections" aria-controls="settings-connections" aria-selected="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v4"/></svg><span>Connections</span></button>
+          <button type="button" role="tab" id="settings-tab-spending" data-tab="spending" aria-controls="settings-spending" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M14.8 9.2c-.5-.9-1.5-1.4-2.8-1.4-1.6 0-2.8.8-2.8 2.1 0 3 5.6 1.3 5.6 4.2 0 1.3-1.2 2.1-2.8 2.1-1.3 0-2.4-.5-2.9-1.5M12 6.2v1.6M12 16.2v1.6"/></svg><span>Spending</span></button>
+          <button type="button" role="tab" id="settings-tab-storage" data-tab="storage" aria-controls="settings-storage" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="6" rx="1.8"/><rect x="3.5" y="13" width="17" height="6" rx="1.8"/><path d="M7 8h.01M7 16h.01"/></svg><span>Storage</span></button>
+          <button type="button" role="tab" id="settings-tab-general" data-tab="general" aria-controls="settings-general" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span>General</span></button>
+          <button type="button" role="tab" id="settings-tab-shortcuts" data-tab="shortcuts" aria-controls="settings-shortcuts" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2.4"/><path d="M7 10h.01M11 10h.01M15 10h.01M8.5 14h7"/></svg><span>Shortcuts</span></button>
+        </div>
       </div>
-
-      <section>
-        <h3>Connections</h3>
-        <p class="hint" style="margin:0 0 12px">Add a key for each service you want to use. Keys are saved only in a file next to the app on this computer; the local server uses them to talk to each provider directly.</p>
-        <div id="providers" class="providers"></div>
-        <div class="row-btns"><button class="btn" id="btn-refresh-models">Refresh models</button></div>
-      </section>
-
-      <section>
-        <h3>Spending</h3>
-        <div id="spend" class="spend"></div>
-      </section>
-
-      <section>
-        <h3>Projects folder</h3>
-        <div class="key-form" style="margin-top:0">
-          <label class="field"><span>Folder</span><input id="projects-root" type="text" placeholder="~/Documents/Lepton Projects" spellcheck="false" /></label>
-          <div class="key-form-foot"><button class="btn" id="projects-root-btn">Use this folder</button></div>
+      <div class="settings-main">
+        <div class="settings-head">
+          <h3 id="settings-heading">Connections</h3>
+          <button class="icon-btn" data-close title="Close (Esc)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
         </div>
-        <p class="hint">Where new projects are created and which folder the Projects sidebar lists. Projects elsewhere can still be opened by path.</p>
-      </section>
-
-      <section>
-        <h3>Skills folder</h3>
-        <div class="key-form" style="margin-top:0">
-          <label class="field"><span>Folder</span><input id="skills-root" type="text" placeholder="~/Documents/Lepton Skills" spellcheck="false" /></label>
-          <div class="key-form-foot"><button class="btn" id="skills-root-btn">Use this folder</button><button class="btn" id="skills-root-reveal">Show in Finder</button></div>
+        <div class="settings-body" id="settings-body">
+          <div role="tabpanel" id="settings-connections" aria-labelledby="settings-tab-connections">
+            <div class="set-intro">
+              <p>Connect the services you want to use. Keys are saved on this computer and are never shown again.</p>
+              <button class="btn" id="btn-refresh-models">Refresh models</button>
+            </div>
+            <div id="providers" class="providers"></div>
+          </div>
+          <div role="tabpanel" id="settings-spending" aria-labelledby="settings-tab-spending" hidden>
+            <div id="spend" class="spend"></div>
+          </div>
+          <div role="tabpanel" id="settings-storage" aria-labelledby="settings-tab-storage" hidden>
+            <div id="storage-body"></div>
+          </div>
+          <div role="tabpanel" id="settings-general" aria-labelledby="settings-tab-general" hidden>
+            <section class="set-group">
+              <div class="set-row">
+                <div class="set-text"><b>Hints</b><span>Explain buttons and settings when the pointer rests on them.</span></div>
+                <button class="switch" id="hints-switch" role="switch" aria-checked="true" aria-label="Hints"></button>
+              </div>
+            </section>
+            <section class="set-group">
+              <h4>Folders</h4>
+              <div class="set-row stack">
+                <div class="set-text"><b>Projects</b><span>Where new projects are saved, and what the Projects sidebar lists.</span></div>
+                <div class="set-field"><input class="text-input" id="projects-root" type="text" placeholder="~/Documents/Lepton Projects" aria-label="Projects folder" spellcheck="false" /><button class="btn" id="projects-root-btn">Use this folder</button></div>
+              </div>
+              <div class="set-row stack">
+                <div class="set-text"><b>Skills</b><span>One folder for each installed skill, shared by every project.</span></div>
+                <div class="set-field"><input class="text-input" id="skills-root" type="text" placeholder="~/Documents/Lepton Skills" aria-label="Skills folder" spellcheck="false" /><button class="btn" id="skills-root-btn">Use this folder</button><button class="btn" id="skills-root-reveal">Show in Finder</button></div>
+              </div>
+            </section>
+            <section class="set-group">
+              <h4>Board</h4>
+              <div class="set-row">
+                <div class="set-text"><b>Board file</b><span>Save this board as a file, or open one in its place. Media is linked, not included.</span></div>
+                <div class="set-actions"><button class="btn" id="btn-import-board">Import…</button><button class="btn" id="btn-export">Export</button><input type="file" id="board-file" accept="application/json" hidden /></div>
+              </div>
+              <div class="set-row">
+                <div class="set-text"><b>Clear board</b><span>Remove every node from this board.</span></div>
+                <button class="btn danger" id="btn-clear">Clear…</button>
+              </div>
+              <div class="confirm" id="clear-confirm" hidden>
+                <span>Clear the whole board?</span>
+                <button class="btn danger" id="btn-clear-yes">Clear</button>
+                <button class="btn" id="btn-clear-no">Keep</button>
+              </div>
+            </section>
+          </div>
+          <div role="tabpanel" id="settings-shortcuts" aria-labelledby="settings-tab-shortcuts" hidden>
+            <section class="set-group">
+              <h4>Add to the board</h4>
+              <div class="keys">
+                <div><span>Quick add at the pointer</span><span><kbd>⇧A</kbd></span></div>
+                <div><span>Prompt</span><span><kbd>P</kbd></span></div>
+                <div><span>Image</span><span><kbd>I</kbd></span></div>
+                <div><span>Video</span><span><kbd>V</kbd></span></div>
+                <div><span>Audio</span><span><kbd>A</kbd></span></div>
+                <div><span>LLM</span><span><kbd>L</kbd></span></div>
+                <div><span>Prompt batch</span><span><kbd>B</kbd></span></div>
+                <div><span>Preview</span><span><kbd>O</kbd></span></div>
+                <div><span>Compare</span><span><kbd>C</kbd></span></div>
+                <div><span>Combine prompts into one</span><span><kbd>J</kbd></span></div>
+                <div><span>Link in</span><span><kbd>K</kbd></span></div>
+                <div><span>Link out</span><span><kbd>⇧K</kbd></span></div>
+                <div><span>Note</span><span><kbd>N</kbd></span></div>
+                <div><span>Title</span><span><kbd>T</kbd></span></div>
+              </div>
+            </section>
+            <section class="set-group">
+              <h4>Edit</h4>
+              <div class="keys">
+                <div><span>Run selected node</span><span><kbd>⏎</kbd></span></div>
+                <div><span>Undo</span><span><kbd>⌘Z</kbd></span></div>
+                <div><span>Redo</span><span><kbd>⇧⌘Z</kbd></span></div>
+                <div><span>Copy</span><span><kbd>⌘C</kbd></span></div>
+                <div><span>Cut</span><span><kbd>⌘X</kbd></span></div>
+                <div><span>Paste</span><span><kbd>⌘V</kbd></span></div>
+                <div><span>Paste with connections</span><span><kbd>⇧⌘V</kbd></span></div>
+                <div><span>Duplicate</span><span><kbd>⌘D</kbd></span></div>
+                <div><span>Duplicate a node</span><span><kbd>⌘</kbd> <i>+ drag</i></span></div>
+                <div><span>Delete</span><span><kbd>⌫</kbd></span></div>
+                <div><span>Nudge</span><span><kbd>←</kbd> <kbd>↑</kbd> <kbd>→</kbd> <kbd>↓</kbd></span></div>
+                <div><span>Bigger nudge</span><span><kbd>⇧</kbd> <kbd>←</kbd></span></div>
+                <div><span>Move without snapping</span><span><kbd>⇧</kbd> <i>+ drag</i></span></div>
+                <div><span>Group selection</span><span><kbd>⌘G</kbd></span></div>
+                <div><span>Ungroup</span><span><kbd>⇧⌘G</kbd></span></div>
+              </div>
+            </section>
+            <section class="set-group">
+              <h4>View and tools</h4>
+              <div class="keys">
+                <div><span>Select</span><span><kbd>Esc</kbd></span></div>
+                <div><span>Scissors</span><span><kbd>X</kbd></span></div>
+                <div><span>Pen</span><span><kbd>D</kbd></span></div>
+                <div><span>Pan</span><span><kbd>Space</kbd> <i>+ drag</i></span></div>
+                <div><span>Zoom</span><span><kbd>⌘</kbd> <i>+ scroll</i></span></div>
+                <div><span>Fit to view</span><span><kbd>⇧1</kbd></span></div>
+                <div><span>Reset zoom</span><span><kbd>⌘0</kbd></span></div>
+                <div><span>Snap to grid</span><span><kbd>⇧G</kbd></span></div>
+                <div><span>Group tabs</span><span><kbd>G</kbd></span></div>
+              </div>
+            </section>
+            <section class="set-group">
+              <h4>Projects and panels</h4>
+              <div class="keys">
+                <div><span>Save project</span><span><kbd>⌘S</kbd></span></div>
+                <div><span>Save as</span><span><kbd>⇧⌘S</kbd></span></div>
+                <div><span>Projects</span><span><kbd>⌘O</kbd></span></div>
+                <div><span>Skills</span><span><kbd>⇧S</kbd></span></div>
+                <div><span>Slate</span><span><kbd>M</kbd></span></div>
+                <div><span>Mark a take in the viewer</span><span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></span></div>
+                <div><span>Download selection</span><span><kbd>⇧⌘D</kbd></span></div>
+              </div>
+            </section>
+          </div>
         </div>
-        <p class="hint">One folder per installed skill, shared by every project. Skills are plain files, so you can edit them with any editor or copy them to another computer.</p>
-      </section>
-
-      <section>
-        <h3>Storage</h3>
-        <div class="row-btns" style="margin-top:0"><button class="btn" id="btn-storage">Manage storage…</button></div>
-        <p class="hint">See what takes up space, clear temporary files, trim history, choose the image format and archive finished projects.</p>
-      </section>
-
-      <section>
-        <h3>Hints</h3>
-        <div class="setting-row">
-          <span>Explain buttons and settings when the pointer rests on them</span>
-          <button class="switch" id="hints-switch" role="switch" aria-checked="true" aria-label="Hints"></button>
-        </div>
-      </section>
-
-      <section>
-        <h3>Board</h3>
-        <div class="row-btns">
-          <button class="btn" id="btn-export">Export JSON</button>
-          <button class="btn" id="btn-import-board">Import JSON</button>
-          <button class="btn danger" id="btn-clear">Clear board</button>
-          <input type="file" id="board-file" accept="application/json" hidden />
-        </div>
-        <div class="confirm" id="clear-confirm" hidden>
-          <span>Clear the whole board? This cannot be undone.</span>
-          <button class="btn danger" id="btn-clear-yes">Clear</button>
-          <button class="btn" id="btn-clear-no">Keep</button>
-        </div>
-        <p class="hint">The board autosaves in this browser. Files you drop in and new results wait in the <code>uploads</code> folder next to the app until a project is saved, which gives the project its own copy.</p>
-      </section>
-
-      <section>
-        <h3>Shortcuts</h3>
-        <div class="keys">
-          <div><kbd>⇧A</kbd> Quick add at the pointer</div>
-          <div><kbd>P</kbd> <kbd>I</kbd> <kbd>V</kbd> <kbd>A</kbd> <kbd>L</kbd> <kbd>B</kbd> <kbd>O</kbd> <kbd>C</kbd> Add node</div>
-          <div><kbd>N</kbd> Note · <kbd>T</kbd> Title, at the pointer</div>
-          <div><kbd>X</kbd> Scissors · <kbd>D</kbd> Pen · <kbd>Esc</kbd> Select</div>
-          <div><kbd>⏎</kbd> Run selected node</div>
-          <div><kbd>⌘C</kbd> <kbd>⌘X</kbd> <kbd>⌘V</kbd> Copy, cut, paste</div>
-          <div><kbd>⇧⌘V</kbd> Paste with connections</div>
-          <div><kbd>⌘Z</kbd> <kbd>⇧⌘Z</kbd> Undo / redo anything you did</div>
-          <div><kbd>⌘D</kbd> Duplicate</div>
-          <div><kbd>⌘</kbd> or <kbd>⌥</kbd> + drag Duplicate a node</div>
-          <div><kbd>←</kbd> <kbd>↑</kbd> <kbd>→</kbd> <kbd>↓</kbd> Nudge (<kbd>⇧</kbd> for bigger steps)</div>
-          <div><kbd>⇧⌘D</kbd> Download selection</div>
-          <div><kbd>⌘S</kbd> Save project</div>
-          <div><kbd>⇧⌘S</kbd> Save as…</div>
-          <div><kbd>⌘O</kbd> Projects sidebar</div>
-          <div><kbd>⌘G</kbd> Group selection</div>
-          <div><kbd>⇧⌘G</kbd> Ungroup</div>
-          <div><kbd>J</kbd> Combine prompts into one</div>
-          <div><kbd>K</kbd> Link in · <kbd>⇧K</kbd> Link out</div>
-          <div><kbd>G</kbd> Show or hide group tabs</div>
-          <div><kbd>⇧G</kbd> Snap to grid on / off</div>
-          <div><kbd>⇧</kbd> + drag Move without snapping</div>
-          <div><kbd>⇧S</kbd> Skills sidebar</div>
-          <div><kbd>⌫</kbd> Delete</div>
-          <div><kbd>Space</kbd> + drag Pan</div>
-          <div><kbd>⌘</kbd> + scroll Zoom</div>
-          <div><kbd>⇧1</kbd> Fit to view</div>
-          <div><kbd>⌘0</kbd> Reset zoom</div>
-        </div>
-      </section>
-    </div>
-  </div>
-
-  <!-- Storage sheet -->
-  <div class="sheet" id="storage" hidden>
-    <div class="sheet-backdrop" data-close></div>
-    <div class="sheet-panel storage-panel">
-      <div class="sheet-head">
-        <h2>Storage</h2>
-        <button class="icon-btn" data-close title="Close (Esc)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
-        </button>
       </div>
-      <div id="storage-body"></div>
     </div>
   </div>
 

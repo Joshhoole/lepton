@@ -108,10 +108,10 @@ Open Settings (gear, top right). Each provider has its own card; add a key for t
 |---|---|---|
 | Anthropic | https://console.anthropic.com/settings/keys | Claude models for the LLM node (reads images; no video or audio input) |
 | Google Gemini | https://aistudio.google.com/apikey | Nano Banana 2 / Nano Banana Pro image models, Veo video, Gemini models for the LLM node (reads images, video and audio) |
-| OpenAI | https://platform.openai.com/api-keys | GPT Image models, Sora video, GPT models for the LLM node (reads images; audio is transcribed first; no video input) |
+| OpenAI | https://platform.openai.com/api-keys | GPT Image models, GPT models for the LLM node (reads images; audio is transcribed first; no video input) |
 | Higgsfield | https://console.higgsfield.ai (Key ID + Secret) | Seedance, Kling, Wan, Soul, Grok Imagine, LTX, MiniMax, PixVerse and the rest of the Higgsfield catalogue |
 | Kie.ai | https://kie.ai/api-key | One key for many models: Nano Banana Pro / 2, Seedream 4.5 / 5, GPT Image 2, Flux 2, Seedance 2 / 2.5, Kling 3.0 / 4.0, Grok Imagine, Wan 2.7 / 3.0, HappyWan, Hailuo 2.3, Topaz image / video upscaling, and Gemini and ElevenLabs speech for the Audio node. Extra model ids from docs.kie.ai can be added in Settings |
-| fal.ai | https://fal.ai/dashboard/keys | Nano Banana, Flux, Seedream, Veo 3.1, Kling 3, Seedance, Hailuo, Wan, LTX and Topaz upscaling, with controls read from fal's own model descriptions. Any other model id from fal.ai/models can be added in Settings |
+| fal.ai | https://fal.ai/dashboard/keys | Nano Banana, Meta Muse Image 2 and Muse Video 2, Flux, Seedream, Veo 3.1, Kling 3, Seedance, Hailuo, Wan, LTX and Topaz upscaling, with controls read from fal's own model descriptions. Any other model id from fal.ai/models can be added in Settings |
 
 Keys are checked against the provider before being saved to `.lepton.json` next to the app (owner-only permissions,
 git-ignored). The page never sees a key; the local server adds it to each request. Keys can also be supplied by
@@ -266,7 +266,7 @@ each, shared by every project and untouched by app updates.
   matching output comes along (one strand each), and all of them connect when you drop on an input that takes several
   (References, an LLM's Media, a Prompt input…). Inputs that take one connection get the node you dragged from, with a note.
 - Double-click a connection to remove it. Drag from a connected input to re-route it.
-- **Hints.** Rest the pointer on a button or a setting and a small card says what it does, sometimes with a tip. Turn them off in Settings → Hints once you know your way around.
+- **Hints.** Rest the pointer on a button or a setting and a small card says what it does, sometimes with a tip. Turn them off in Settings → General once you know your way around.
 - `⇧A` opens quick add at the pointer: hover a category (Text, Image, Video, Audio, View, Link, Notes, Skills) for its
   list, or just type to search everything; the node lands where the menu opened, and a click or scroll elsewhere puts
   it away. `⌘K` opens it too, which is the one to use while the cursor is in a text box.
@@ -316,7 +316,7 @@ property every node inherits; the dot grid is its own sheet, slid with a transfo
 ## Projects (save to a folder)
 
 The Projects button in the dock (or `⌘O`) opens a sidebar. **Save as…** writes the board to a new folder under your
-projects folder (default `~/Documents/Lepton Projects`, changeable in Settings); **Save** (`⌘S`) writes back to the
+projects folder (default `~/Documents/Lepton Projects`, changeable in Settings → General); **Save** (`⌘S`) writes back to the
 open project. A project is a plain folder:
 
 ```
@@ -332,12 +332,12 @@ machine-specific. Your API keys are never written into a project.
 
 ## Storage
 
-**Settings → Manage storage…** (or the button at the foot of the Projects sidebar) opens a sheet that shows what Lepton
+**Settings → Storage** (or the button at the foot of the Projects sidebar) shows what Lepton
 keeps on disk and gives space back without losing work.
 
 - **Temporary files.** `uploads/` only holds things until they are saved. When a project is saved it gets its own copy
   of every file (a free clone on a Mac) and the temporary one is removed. A file that no saved project and no open
-  board has used for 14 days moves to Recently removed; pick 7 or 30 days, or Never, in the sheet. Each browser tells
+  board has used for 14 days moves to Recently removed; pick 7 or 30 days, or Never, there. Each browser tells
   the server which files its board uses, so an unsaved board is never emptied, and automatic clearing starts three days
   after the first check-in. **Clear unused** does the same at once.
 - **Projects.** Each project row opens to four actions. **Trim…** drops the earlier runs, or also the takes you did
@@ -394,6 +394,12 @@ Things for staying organised. None of them is ever sent to a model.
   beside the source. **Replace**, on a Media node, swaps its picture for the crop so its strands keep working;
   "Restore original image" in the node's menu brings the full picture back. The crop is cut from the full-size file,
   the original file is never changed, and see-through parts are kept.
+- **Grab a frame from a video:** open the video in the viewer (double-click it), pause where you want and press
+  **Grab frame** (or `G`). The frame is saved at the video's full size and put on the board as a picture beside the
+  video, with a caption saying the moment (`Frame at 0:03.12`), ready to use as a start frame or a reference. The
+  viewer stays open, so you can take several. `,` and `.` step one frame back or on. The full-screen button at the
+  top right (or `F`, or a double-click on the video) fills the screen and keeps Grab frame on it. Works on uploaded
+  videos and results alike; `⌘Z` takes a grabbed frame off again.
 - **Draw on an image:** the pen button on a Media node, "Draw on it" in the enlarged view, or the right-click menu of
   an Image node. Pen and arrow, six colours, three thicknesses, `⌘Z` to undo a stroke. **Add to board** saves the
   result as a new Media node beside the original, which you can connect to a model as a reference.
@@ -407,6 +413,29 @@ Things for staying organised. None of them is ever sent to a model.
 - **About a picture.** The enlarged view has a panel at the top right with the picture's name, file, size in pixels,
   shape (16:9), file type and size, and for a generated picture the model, the date and the prompt with a Copy
   button. A Media node's name and caption can be changed there. The **i** button, or the I key, hides and shows it.
+
+## The Slate
+
+The Slate keeps the results worth handing to an editor, filed by scene.
+
+- **Mark a take.** Rest the pointer on a result (on its node, in History, in a Preview or in the viewer), or on any
+  video you uploaded, and press the slate button in its corner, then **Good**, **Maybe** or **So-so**. In the viewer,
+  `1`, `2` and `3` do the same. All three are takes and the mark tells the editor what you thought; a result with no
+  mark is left out. Press the same mark again to take it off.
+- **Scenes.** A take goes into the scene named after the group its node is in. Pick another, or make a new one, on the
+  same card; with neither it goes to Unsorted. Renaming the group renames the scene, and the other way round.
+- **V numbers.** Each scene numbers its takes V1, V2, V3 in the order they were marked.
+- **See them all.** Press the Slate button in the dock, or `M`. Each scene is a row you scroll sideways; click its name
+  to open it as a grid. Click a take to go to it on the board.
+- **Put them in order.** Drag a take to another place in its scene, or into another scene. While you hold it, a bar
+  along the bottom takes it to another mark or a new scene, or, in an opened scene, to any of the others. Drag a scene's
+  name to move the whole scene. Escape puts back what you are holding, and ⌘Z undoes a move. From the keyboard, `⌥←`
+  and `⌥→` move the take that has the focus.
+- **Download.** **Download all** makes one zip with a folder per scene; inside a scene, **Download scene** takes just
+  that one. Files are named like `Castle V2 - Good.mp4`. Takes and scenes you have put in your own order
+  get a number in front (`01 Castle V2 - Good.mp4`), so the folder keeps it. V numbers stay with their takes.
+
+Marked takes are kept when History is trimmed or cleared.
 
 ## What a run costs
 
@@ -429,6 +458,16 @@ How to read the figure:
 - No figure: the provider publishes no price for that model.
 
 **Settings → Spending** keeps the history: totals for today, the last seven days, this month and all time, this month by service and by model, and the recent runs. A run is added when it finishes; a failed run is not counted. Text models, and pictures made directly with Google and OpenAI, are recorded at what the provider reported for that run. Everything else is recorded at the estimate and marked `~`. The record is kept in `.cache/spend.json` on this computer. Your provider's own billing page is the final word.
+
+## Progress while it runs
+
+While a picture, video or sound is being made, the Generate button fills from left to right with a percentage. No
+provider reports how far along a run is, so the bar is paced from how long that model has taken on this computer
+before: it moves quickly at first, reaches about 90% around the usual time, then eases through the 90s, and fills to
+100% when the result arrives. The time so far shows at the top of the node; long runs say what is usual
+(`8:12 of ~11 min`), and a run past its usual time says `Longer than usual`. Rest the pointer on the button to see the
+range of times. Until a model has run three times, a typical time for pictures, video or sound is used. The times are
+kept in `.cache/timings.json`.
 
 ## Stopping a run
 
@@ -462,7 +501,7 @@ browser waits, says why, and finishes by itself.
 - Your projects folder — one folder per saved project (see Projects).
 - `uploads/` — a temporary folder: files you drop onto the board and new results wait here until a project is saved,
   plus small caches of the links providers were given for them (git-ignored). See Storage.
-- `.cache/` — model parameter tables, fal.ai model descriptions, the price lists, the spending record (`spend.json`),
+- `.cache/` — model parameter tables, fal.ai model descriptions, the price lists, the spending record (`spend.json`), run times (`timings.json`),
   the job registry, the list of files each browser's board is using, temporary zips, and `thumbs/`, the small copies of pictures and still frames of videos that the
   board shows (git-ignored, safe to delete; copies not shown for 60 days are removed on their own).
 - Browser local storage — the board itself and a cache of the model catalogue.
@@ -474,17 +513,20 @@ server.js              zero-dependency local server: routes, job registry, proje
 storage.js             storage housekeeping: sizes, clean-up, JPEG storage, archives, the 30-day trash
 thumbs.js              the cache of small picture copies and video still frames the board shows
 pricing.js             what runs cost: the estimate before a run and the spending record after
+timings.js             how long each model's runs take, for the progress bar on a running node
 providers/             one module per provider (anthropic, google, openai, higgsfield, kie, fal) plus common.js helpers
 public/index.html      app shell
 public/styles.css      theme
 public/js/             state, canvas, nodes, groups, grouptabs (the group tabs), projects, storage, tools (select, scissors, pen),
-                       annotate (notes, titles), markup (draw on an image), crop, editor (large text editor),
+                       annotate (notes, titles), markup (draw on an image), crop, frame (grab a video's frame), editor (large text editor),
                        thumbs (small copies and video stills),
                        mentions, compare, clipboard, skills, history, textbox,
                        dialog, download, split, models, run engine, UI,
                        snap (lining up and the grid),
                        links (Link in and Link out), combine (join texts into one),
-                       cost (the figure on a node), spend (Settings → Spending), tips (hints)
+                       cost (the figure on a node), spend (Settings → Spending), tips (hints),
+                       progress (the bar on a running node), slate (marked takes by scene),
+                       slate-drag (putting them in order), settings (the Settings window)
 public/catalog-api.json  fallback model catalogue
 RELEASE-NOTES.md       what each version added
 ```

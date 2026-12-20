@@ -21,7 +21,7 @@ function mediaRolesFor(params, type = 'image') {
     else if (n === 'image_url' || n === 'image' || n === 'reference_image_url' || n === 'input_image' || /image_url$/.test(n)) roles.push({ role: type === 'video' ? 'start_image' : 'image', param: n, multi: false, required: !!p.required });
     else if (n === 'video_urls' || (isArr && /video/.test(n))) roles.push({ role: 'video', param: n, multi: true, max: p.maxItems });
     else if (n === 'video_url' || n === 'video') roles.push({ role: 'video', param: n, multi: false, required: !!p.required });
-    else if (n === 'audio_urls') roles.push({ role: 'audio', param: n, multi: true });
+    else if (n === 'audio_urls' || (isArr && /audio/.test(n))) roles.push({ role: 'audio', param: n, multi: true });
     else if (n === 'audio_url' || n === 'audio') roles.push({ role: 'audio', param: n, multi: false });
   }
   return roles;
@@ -554,7 +554,7 @@ module.exports = {
   id: 'higgsfield', name: 'Higgsfield', short: 'Higgsfield',
   blurb: 'Seedance, Kling, Wan, Soul, Grok Imagine and the rest of the Higgsfield catalogue.',
   consoleUrl: 'https://console.higgsfield.ai',
-  fields: [{ name: 'id', label: 'Key ID', placeholder: 'Add your Key ID' }, { name: 'secret', label: 'Secret', placeholder: 'Add your Secret', secret: true }],
+  fields: [{ name: 'id', label: 'Key ID', placeholder: 'Add your Key ID', secret: true }, { name: 'secret', label: 'Secret', placeholder: 'Add your Secret', secret: true }],
   parseKey: (f) => {
     let id = (f.id || '').trim().replace(/^Key\s+/i, ''), secret = (f.secret || '').trim();
     if (!secret && id.includes(':')) [id, secret] = id.split(/:(.+)/);
@@ -563,7 +563,6 @@ module.exports = {
     if (/[\s:]/.test(id) || /[\s:]/.test(secret)) throw new ApiError('The ID and Secret must not contain spaces or colons.', { code: 'BAD_KEY' });
     return `${id}:${secret}`;
   },
-  keyHint: (k) => `${k.slice(0, 6)}…${k.slice(-4)}`,
   verify, listModels, schema, generate, job,
   accepts: { image: true, video: true, audio: true },
   _test: { mergeFamilies, pickVariant, familyOf, fetchModelDocs, parseSampleValues, paramsFromSample, parseParamTable, parsePrice, ratesIn, rangeOn, unionOf, checkChoices, pageSchema, withPageSchema, addSampleMedia, parseSampleInputs, mediaRolesFor },

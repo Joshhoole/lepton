@@ -82,7 +82,8 @@ module.exports = function createStorage({ ROOT, UPLOADS, ApiError, readConfig, w
     const b = JSON.parse(JSON.stringify(board || {}));
     for (const n of Object.values(b.nodes || {})) {
       const d = n.data || {};
-      if (Array.isArray(d.history) && d.history.length) d.history = [];
+      // A take marked for the Slate (public/js/slate.js) is being kept on purpose: trimming never removes it.
+      if (Array.isArray(d.history) && d.history.length) d.history = d.history.map((run) => ({ ...run, results: (run.results || []).filter((r) => r && r.slate) })).filter((run) => run.results.length);
       if (mode !== 'takes' || !Array.isArray(d.results) || d.results.length < 2 || (n.type !== 'image' && n.type !== 'video')) continue;
       const picked = d.results[d.selected];
       // A node fed by a prompt batch holds one set of takes per prompt: keep one from each.
@@ -92,7 +93,7 @@ module.exports = function createStorage({ ROOT, UPLOADS, ApiError, readConfig, w
       for (const list of groups.values()) {
         const done = list.filter((r) => r.status === 'completed' && r.url);
         keep.add(done.includes(picked) ? picked : done[0] || list[0]);
-        for (const r of list) if (r.jobId && !TERMINAL.has(r.status)) keep.add(r); // still generating
+        for (const r of list) if (r.slate || (r.jobId && !TERMINAL.has(r.status))) keep.add(r); // a marked take, or still generating
       }
       d.results = d.results.filter((r) => keep.has(r));
       d.selected = Math.max(0, d.results.indexOf(picked));
@@ -368,7 +369,9 @@ module.exports = function createStorage({ ROOT, UPLOADS, ApiError, readConfig, w
     } finally { fs.closeSync(fd); }
   }
   // Pack a project into Archive/<name>.zip, check the zip, then take the working folder away.
-  function archiveProject(dir, finals) {
+  async function archiveProject(dir, finals) {
+    const stamp = () => { try { return fs.statSync(docPath(dir)).mtimeMs; } catch { return 0; } };
+    const saved = stamp();
     const { doc } = readDoc(dir); const files = filesIn(mediaDirOf(dir));
     let board = doc.board, keep = files;
     if (finals) { board = trimmed(board, 'takes'); const names = mediaNames(boardRefs(board)); keep = files.filter((f) => names.has(f.name)); }
@@ -381,9 +384,10 @@ module.exports = function createStorage({ ROOT, UPLOADS, ApiError, readConfig, w
     fs.writeFileSync(tmp, JSON.stringify({ ...doc, board, archivedAt: new Date().toISOString() }, null, 2));
     const entries = [{ abs: tmp, name: 'project.json' }, ...keep.map((f) => ({ abs: f.abs, name: `media/${f.name}` }))];
     try {
-      writeZip(zip, entries);
+      await writeZip(zip, entries);
       const got = new Map(zipEntries(zip).map((e) => [e.name, e.usize]));
       if (got.size !== entries.length || keep.some((f) => got.get(`media/${f.name}`) !== f.size)) throw new ApiError('The archive did not verify, so the project was left as it is.');
+      if (stamp() !== saved) throw new ApiError('The project was saved while it was being archived, so it was left as it is. Try again.');
     } catch (e) { try { fs.unlinkSync(zip); } catch { /* nothing written */ } throw e; }
     finally { try { fs.unlinkSync(tmp); } catch { /* ignore */ } }
     // Remove only what the app put there; anything else the user keeps in the folder stays, and so does the folder.

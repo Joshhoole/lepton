@@ -134,7 +134,8 @@ export function archiveActiveRun(node) {
   const done = (node.data.results || []).filter((r) => r.status === 'completed' && r.url);
   if (!done.length) return;
   const meta = node.data.runMeta || {};
-  node.data.history = [{ id: Math.random().toString(36).slice(2, 10), at: meta.at || Date.now(), model: meta.model || node.data.model, prompt: meta.prompt || '', params: meta.params || {}, results: done.map((r) => ({ jobId: r.jobId, status: 'completed', url: r.url, thumb: r.thumb || null, ...(r.prompt ? { pi: r.pi, prompt: r.prompt } : {}) })) }, ...(node.data.history || [])].slice(0, HISTORY_MAX);
+  node.data.history = [{ id: Math.random().toString(36).slice(2, 10), at: meta.at || Date.now(), model: meta.model || node.data.model, prompt: meta.prompt || '', params: meta.params || {}, results: done.map((r) => ({ jobId: r.jobId, status: 'completed', url: r.url, thumb: r.thumb || null, ...(r.prompt ? { pi: r.pi, prompt: r.prompt } : {}), ...(r.slate ? { slate: r.slate } : {}) })) }, ...(node.data.history || [])]
+    .filter((run, i) => i < HISTORY_MAX || run.results.some((r) => r && r.slate)); // a run holding a marked take (slate.js) is never dropped for being old
 }
 // Make a past run the active one; the current active run goes back into history.
 export function restoreRun(node, runId) {

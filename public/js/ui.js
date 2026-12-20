@@ -11,11 +11,14 @@ import { api } from './api.js';
 import { snapToGrid, setSnapToGrid, GRID } from './snap.js';
 import { allLinks, linkName, linkOutData } from './links.js';
 import { restoreOriginal } from './crop.js';
+import { grabFrame, timeLabel } from './frame.js';
 import { editAnnotation, addFilmLayout } from './annotate.js';
 import { loadModels, clearModels, modelName } from './models.js';
 import { groupTabsShown, setGroupTabsShown } from './grouptabs.js';
 import { createGroup, removeGroup, groupOf, groupAt, addToGroup, removeFromGroup, selectGroup, toggleCollapsed, collapsedGroupOf, innerPorts, boxesCarriedBy, shiftBoxes } from './groups.js';
 import { togglePanel as toggleProjectsPanel, saveCurrent, saveAs, settleUnsaved } from './projects.js';
+import { closeSettings, settingsShown } from './settings.js';
+import { toggleSlate, slateShown, slateEscape, viewerMarks, viewerKey } from './slate.js';
 
 const $ = (s) => document.querySelector(s);
 const vp = $('#viewport');
@@ -61,21 +64,31 @@ export async function refreshStatus() {
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
 
-function renderProviders() {
-  const box = $('#providers'); box.innerHTML = '';
+// One row for each service; pressing it opens its details. Nothing of a key is ever shown, and the server does not send any.
+const CHEVRON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+const opened = new Set();
+function renderProviders(force = false) {
+  const box = $('#providers');
+  if (!force && [...box.querySelectorAll('input')].some((i) => i.value || i === document.activeElement)) return; // a key is being typed
+  box.innerHTML = '';
   for (const p of providersInfo) {
-    const card = el('div', 'provider'); card.dataset.provider = p.id;
-    const head = el('div', 'provider-head');
-    head.append(el('span', `dot ${p.connected ? 'ok' : p.configured ? 'bad' : ''}`), el('b', '', escapeHtml(p.name)),
-      el('span', 'state', p.connected ? `Connected · ${escapeHtml(p.keyHint)}` : p.configured ? `Rejected · ${escapeHtml(p.keyHint)}` : 'Not connected'));
+    const open = opened.has(p.id), trouble = p.configured && !p.connected;
+    const card = el('div', `provider ${open ? 'open' : ''}`); card.dataset.provider = p.id;
+    const head = el('button', 'provider-head'); head.type = 'button'; head.setAttribute('aria-expanded', String(open)); head.setAttribute('aria-controls', `provider-${p.id}`);
+    head.append(el('span', `dot ${p.connected ? 'ok' : trouble ? 'bad' : ''}`), el('b', '', escapeHtml(p.name)),
+      el('span', `state ${trouble ? 'bad' : ''}`, p.connected ? `Connected · ${p.models} model${p.models === 1 ? '' : 's'}` : !trouble ? 'Not connected' : p.code === 'API_AUTH' ? 'Key not accepted' : 'Not working'), el('span', 'chev', CHEVRON));
     card.appendChild(head);
-    card.appendChild(el('p', 'blurb', `${escapeHtml(p.blurb)} <a href="${p.consoleUrl}" target="_blank" rel="noopener">Get a key</a>`));
+    const inner = el('div', 'provider-body'); inner.id = `provider-${p.id}`; inner.hidden = !open; card.appendChild(inner);
+    head.addEventListener('click', () => {
+      const now = inner.hidden; inner.hidden = !now; card.classList.toggle('open', now); head.setAttribute('aria-expanded', String(now));
+      if (now) opened.add(p.id); else opened.delete(p.id);
+    });
+    inner.appendChild(el('p', 'blurb', `${escapeHtml(p.blurb)} <a href="${p.consoleUrl}" target="_blank" rel="noopener">Get a key</a>`));
     if (p.connected && p.counts) {
-      const c = el('div', 'counts');
-      for (const [k, n] of Object.entries(p.counts)) if (n) c.appendChild(el('span', '', `${n} ${k === 'llm' ? 'text' : k} model${n === 1 ? '' : 's'}`));
-      card.appendChild(c);
+      const c = Object.entries(p.counts).filter(([, n]) => n).map(([k, n]) => `${n} ${k === 'llm' ? 'text' : k}`);
+      if (c.length) inner.appendChild(el('p', 'blurb counts', `Models: ${c.join(', ')}`));
     }
-    if (p.configured && !p.connected && p.error) card.appendChild(el('p', 'blurb', `<span style="color:var(--danger)">${escapeHtml(p.error)}</span>`));
+    if (trouble && p.error) inner.appendChild(el('p', 'blurb bad', escapeHtml(p.error)));
     const isEditing = editing.has(p.id) || !p.configured;
     if (isEditing) {
       const form = el('div', 'key-form');
@@ -87,31 +100,33 @@ function renderProviders() {
       }
       const foot = el('div', 'key-form-foot'); const err = el('span', 'field-error'); err.hidden = true;
       const connect = el('button', 'btn primary', 'Connect'); const cancel = el('button', 'btn', 'Cancel'); cancel.hidden = !p.configured;
-      foot.append(err, connect, cancel); form.appendChild(foot); card.appendChild(form);
+      foot.append(err, connect, cancel); form.appendChild(foot); inner.appendChild(form);
       const submit = async () => {
         err.hidden = true;
         const fields = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value.trim()]));
-        if (!Object.values(fields).some(Boolean)) { err.textContent = 'Paste the key first.'; err.hidden = false; return; }
+        if (!Object.values(fields).some(Boolean)) { err.textContent = 'Paste your key first.'; err.hidden = false; return; }
         connect.classList.add('busy'); connect.textContent = 'Checking…';
         try {
           const r = await api.saveKey(p.id, fields);
           editing.delete(p.id);
           toast(`${r.name} connected · ${r.models} models.`, 'ok');
+          for (const i of Object.values(inputs)) i.value = '';
+          renderProviders(true);
           await refreshStatus(); await syncModels(false);
         } catch (e) { err.textContent = e.message; err.hidden = false; }
         finally { connect.classList.remove('busy'); connect.textContent = 'Connect'; }
       };
       connect.addEventListener('click', submit);
       Object.values(inputs).forEach((i) => { i.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); }); i.addEventListener('input', () => { err.hidden = true; }); });
-      cancel.addEventListener('click', () => { editing.delete(p.id); renderProviders(); });
+      cancel.addEventListener('click', () => { editing.delete(p.id); renderProviders(true); });
     } else {
       const btns = el('div', 'row-btns');
       const change = el('button', 'btn', 'Change key'); const remove = el('button', 'btn danger', 'Remove');
-      btns.append(change, remove); card.appendChild(btns);
+      btns.append(change, remove); inner.appendChild(btns);
       const confirm = el('div', 'confirm'); confirm.hidden = true;
       const yes = el('button', 'btn danger', 'Remove'); const no = el('button', 'btn', 'Keep');
-      confirm.append(el('span', '', `Remove the saved ${escapeHtml(p.name)} key from this computer?`), yes, no); card.appendChild(confirm);
-      change.addEventListener('click', () => { editing.add(p.id); renderProviders(); $('#providers').querySelector(`.provider[data-provider="${p.id}"] input`)?.focus(); }); // the card was just rebuilt: focus goes to the new one
+      confirm.append(el('span', '', `Remove the saved ${escapeHtml(p.name)} key from this computer?`), yes, no); inner.appendChild(confirm);
+      change.addEventListener('click', () => { editing.add(p.id); renderProviders(true); $('#providers').querySelector(`.provider[data-provider="${p.id}"] input`)?.focus(); }); // the card was just rebuilt: focus goes to the new one
       remove.addEventListener('click', () => { confirm.hidden = false; btns.hidden = true; });
       no.addEventListener('click', () => { confirm.hidden = true; btns.hidden = false; });
       yes.addEventListener('click', async () => {
@@ -738,7 +753,12 @@ function renderLb() {
   const it = items[index];
   lbStage.innerHTML = '';
   let el;
-  if (it.kind === 'video') el = Object.assign(document.createElement('video'), { src: it.url, controls: true, autoplay: true, loop: true, playsInline: true });
+  if (it.kind === 'video') {
+    el = Object.assign(document.createElement('video'), { src: it.url, controls: true, autoplay: true, loop: true, playsInline: true });
+    // The video's own full-screen button would hide Grab frame: the viewer's (F) fills the screen and keeps it.
+    el.setAttribute('controlslist', 'nofullscreen'); el.disablePictureInPicture = true;
+    el.addEventListener('dblclick', (e) => { e.preventDefault(); toggleLbFull(); });
+  }
   else if (it.kind === 'audio') {
     el = Object.assign(document.createElement('audio'), { src: it.url, controls: true, autoplay: true });
     const box = document.createElement('div'); box.className = 'audio-box';
@@ -749,11 +769,14 @@ function renderLb() {
   // Which one of several is showing stays under the picture. Everything else about it is in the panel (renderInfo).
   lbMeta.textContent = items.length > 1 ? `${index + 1} of ${items.length}` : '';
   renderInfo(it, el);
+  viewerMarks(it.nodeId || lbState.source, it);
   $('#lb-prev').hidden = items.length < 2; $('#lb-next').hidden = items.length < 2;
   $('#lb-markup').hidden = it.kind === 'video' || it.kind === 'audio';
   $('#lb-crop').hidden = it.kind === 'video' || it.kind === 'audio';
+  $('#lb-frame').hidden = it.kind !== 'video';
+  $('#lb-full').hidden = it.kind === 'audio';
 }
-function closeLb() { lb.hidden = true; lbStage.innerHTML = ''; lbPanel.innerHTML = ''; lbState = null; infoSeq++; }
+function closeLb() { if (document.fullscreenElement === lb) document.exitFullscreen().catch(() => {}); lb.hidden = true; lbStage.innerHTML = ''; lbPanel.innerHTML = ''; lbState = null; infoSeq++; viewerMarks(null, null); }
 
 // About this picture: its name, file, size and shape, and for a generated one the model, the date and the prompt.
 // It is the panel at the top right, shown and hidden with the i button (or the I key); the choice is remembered.
@@ -790,7 +813,7 @@ async function bytesOf(url) {
 let infoSeq = 0;
 function renderInfo(it, media) {
   const seq = ++infoSeq;
-  const src = state.nodes[lbState.source];
+  const src = state.nodes[it.nodeId || lbState.source]; // the Slate shows takes from many nodes, and says which each came from
   const own = !!src && src.type === 'media' && src.data.url === it.url; // this Media node's own picture: its name and caption can be changed here
   // A generated picture's prompt, model and date are in the run that made it (run.js keeps them with the node).
   const run = src && Array.isArray(src.data.history) ? src.data.history.find((r) => (r.results || []).some((x) => (it.jobId && x.jobId === it.jobId) || x.url === it.url)) : null;
@@ -865,6 +888,41 @@ $('#lb-import').addEventListener('click', () => { const it = lbState.items[lbSta
 $('#lb-download').addEventListener('click', () => bus.emit('download', lbState.items[lbState.index]));
 $('#lb-markup').addEventListener('click', () => { const it = lbState.items[lbState.index]; const src = lbState.source; closeLb(); bus.emit('markup', { url: it.url, name: it.name || (it.model ? modelName(it.model) : 'image'), sourceId: src }); });
 $('#lb-crop').addEventListener('click', () => { const it = lbState.items[lbState.index]; const src = lbState.source; closeLb(); bus.emit('crop', { url: it.url, name: it.name || (it.model ? modelName(it.model) : 'image'), sourceId: src }); });
+// Full screen takes the whole viewer, buttons and all. Toasts live outside it, so they move in while it is up.
+function toggleLbFull() {
+  if (document.fullscreenElement === lb) document.exitFullscreen().catch(() => {});
+  else if (lb.requestFullscreen) lb.requestFullscreen().catch(() => toast('Full screen is not available here.', 'err'));
+}
+document.addEventListener('fullscreenchange', () => { const t = $('#toasts'); (document.fullscreenElement === lb ? lb : document.body).appendChild(t); });
+$('#lb-full').addEventListener('click', toggleLbFull);
+
+// Grab frame: the frame on screen becomes a picture on the board, next to the video it came from, ready to use as a
+// reference or a start frame. The viewer stays open, so several can be taken one after another.
+let grabbing = false;
+async function grabLbFrame() {
+  const it = lbState && lbState.items[lbState.index]; const video = lbStage.querySelector('video');
+  if (grabbing || !it || it.kind !== 'video' || !video) return;
+  grabbing = true; video.pause();
+  const btn = $('#lb-frame'), label = btn.querySelector('span'); btn.disabled = true; label.textContent = 'Saving…';
+  try {
+    const name = it.name || (state.nodes[it.nodeId || lbState.source] ? nameOf(state.nodes[it.nodeId || lbState.source]) : '') || (it.model ? modelName(it.model) : 'video');
+    const made = await grabFrame(video, { url: it.url, name });
+    const near = state.nodes[lbState.preview] || state.nodes[it.nodeId] || state.nodes[lbState.source];
+    const nel = near && nodeEl(near.id);
+    const at = near ? { x: near.x + (nel ? nel.offsetWidth : 300) + 60, y: near.y } : viewportCenterWorld();
+    bus.emit('history:user'); // the upload took a moment; this is still the user's change
+    addAt('media', at.x, at.y, { url: made.url, kind: 'image', name: made.name, w: made.w, h: made.h, title: 'Media', caption: `Frame at ${timeLabel(made.time)}` });
+    if (video.isConnected) { video.classList.remove('grabbed'); void video.offsetWidth; video.classList.add('grabbed'); }
+    toast(`Frame at ${timeLabel(made.time)} added to the board.`, 'ok');
+  } catch (e) { toast(e.message || 'The frame could not be saved.', 'err'); }
+  finally { grabbing = false; btn.disabled = false; label.textContent = 'Grab frame'; }
+}
+$('#lb-frame').addEventListener('click', grabLbFrame);
+// , and . step one frame back and on (taken as 1/30 s: a video doesn't say its frame rate).
+function stepLbFrame(d) {
+  const v = lbStage.querySelector('video'); if (!v || !isFinite(v.duration)) return;
+  v.pause(); v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + d / 30));
+}
 $('#lb-reveal').addEventListener('click', () => bus.emit('reveal', lbState.items[lbState.index]));
 $('#lb-open').addEventListener('click', () => window.open(lbState.items[lbState.index].url, '_blank'));
 
@@ -889,12 +947,7 @@ bus.on('guide', ({ title, description, optional, guide: g }) => {
 guide.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => (guide.hidden = true)));
 
 // ---------- settings ----------
-const settings = $('#settings');
-const openSettings = () => { settings.hidden = false; $('#clear-confirm').hidden = true; refreshStatus(); };
-$('#btn-settings').addEventListener('click', openSettings);
-bus.on('open:settings', openSettings);
-$('#status-pill').addEventListener('click', () => { settings.hidden = false; refreshStatus(); });
-settings.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => (settings.hidden = true)));
+bus.on('settings:tab', (tab) => { if (tab === 'connections') refreshStatus(); });
 $('#btn-export').addEventListener('click', () => {
   const blob = new Blob([JSON.stringify(exportBoard(), null, 2)], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${state.name.replace(/[^\w-]+/g, '_') || 'board'}.lepton.json`; a.click();
@@ -908,14 +961,14 @@ $('#board-file').addEventListener('change', async (e) => {
     if (!d || typeof d !== 'object' || Array.isArray(d) || !d.nodes || typeof d.nodes !== 'object') throw new Error('that file is not a Lepton board');
     applyBoard({ ...d, project: null }); // a board file is never tied to a project folder
     mountAll(); applyView(); bus.emit('groups:render'); $('#board-name').textContent = state.name; $('#empty').hidden = Object.keys(state.nodes).length > 0;
-    save(); bus.emit('project'); resumeAll(); settings.hidden = true; fitToView(); toast('Board imported.', 'ok');
+    save(); bus.emit('project'); resumeAll(); closeSettings(); fitToView(); toast('Board imported.', 'ok');
   } catch (err) { toast(`Couldn't import: ${err.message}`, 'err'); }
 });
-$('#btn-clear').addEventListener('click', () => { $('#clear-confirm').hidden = false; });
+$('#btn-clear').addEventListener('click', () => { $('#clear-confirm').hidden = false; $('#clear-confirm').scrollIntoView({ block: 'nearest' }); });
 $('#btn-clear-no').addEventListener('click', () => { $('#clear-confirm').hidden = true; });
 $('#btn-clear-yes').addEventListener('click', () => {
   $('#clear-confirm').hidden = true;
-  removeNodes(Object.keys(state.nodes)); state.groups = {}; state.strokes = []; bus.emit('strokes'); state.selGroup = null; bus.emit('groups:render'); state.view = { x: 0, y: 0, z: 1 }; applyView(); settings.hidden = true; $('#empty').hidden = false;
+  removeNodes(Object.keys(state.nodes)); state.groups = {}; state.slateOrder = []; state.strokes = []; bus.emit('strokes'); state.selGroup = null; bus.emit('groups:render'); state.view = { x: 0, y: 0, z: 1 }; applyView(); closeSettings(); $('#empty').hidden = false;
 });
 $('#board-name').addEventListener('dblclick', (e) => { e.target.setAttribute('contenteditable', 'true'); e.target.focus(); document.getSelection().selectAllChildren(e.target); });
 $('#board-name').addEventListener('blur', (e) => { e.target.removeAttribute('contenteditable'); state.name = e.target.textContent.trim() || 'Untitled board'; e.target.textContent = state.name; if (state.project) { state.project.name = state.name; api.projectRename(state.project.id, state.name).catch(() => {}); } save(); });
@@ -950,18 +1003,26 @@ bus.on('view', () => { $('#zoom-level').textContent = Math.round(state.view.z * 
 window.addEventListener('keydown', (e) => {
   const typing = isTyping(e.target);
   const meta = e.metaKey || e.ctrlKey;
+  // While Settings is up its keys are its own: ⏎ on one of its buttons must not run what is selected behind it.
+  if (settingsShown() && e.key !== 'Escape' && !(meta && e.key.toLowerCase() === 's')) return;
   if (meta && e.key.toLowerCase() === 'k') { e.preventDefault(); openQuickAdd(); return; }
   if (meta && e.key.toLowerCase() === 's') { e.preventDefault(); if (e.shiftKey) { toggleProjectsPanel(true); saveAs(state.name); } else saveCurrent(); return; }
   if (meta && e.key.toLowerCase() === 'o') { e.preventDefault(); toggleProjectsPanel(); return; }
-  if (e.key === 'Escape') { if (!guide.hidden) guide.hidden = true; else if (!lb.hidden) closeLb(); else if (!$('#storage').hidden) { if (!$('#storage').classList.contains('busy')) $('#storage').hidden = true; } else if (!settings.hidden) settings.hidden = true; else if (!qa.hidden) closeQuickAdd(); else if (!$('#skills-panel').hidden) toggleSkillsPanel(false); else if (!$('#projects-panel').hidden) toggleProjectsPanel(false); else clearSelection(); return; }
+  if (e.key === 'Escape') { if (!guide.hidden) guide.hidden = true; else if (!lb.hidden) closeLb(); else if (slateShown()) slateEscape(); else if (settingsShown()) closeSettings(); else if (!qa.hidden) closeQuickAdd(); else if (!$('#skills-panel').hidden) toggleSkillsPanel(false); else if (!$('#projects-panel').hidden) toggleProjectsPanel(false); else clearSelection(); return; }
   if (!lb.hidden && lbState) {
     if (typing) return; // a name or a caption is being typed in the panel
     if (e.key === 'ArrowLeft') $('#lb-prev').click();
     if (e.key === 'ArrowRight') $('#lb-next').click();
     if (!meta && !e.altKey && e.key.toLowerCase() === 'i') showLbInfo(!lbInfo);
+    if (!meta && !e.altKey && e.key.toLowerCase() === 'f' && !$('#lb-full').hidden) { e.preventDefault(); toggleLbFull(); }
+    if (!meta && !e.altKey && e.key.toLowerCase() === 'g') { e.preventDefault(); grabLbFrame(); }
+    if (!meta && !e.altKey && (e.key === ',' || e.key === '.')) { e.preventDefault(); stepLbFrame(e.key === ',' ? -1 : 1); }
+    if (!meta && !e.altKey) viewerKey(e.key);
     return;
   }
   if (typing) return;
+  // While the Slate is up the board behind it stays as it is: only undo and the key that closes it.
+  if (slateShown() && !(meta && e.key.toLowerCase() === 'z')) { if (!meta && !e.altKey && e.key.toLowerCase() === 'm') toggleSlate(false); return; }
   if (!meta && !e.altKey && e.shiftKey && e.key.toLowerCase() === 'a') { e.preventDefault(); openQuickAdd(); return; }
   if (meta && e.key.toLowerCase() === 'z') { e.preventDefault(); const what = e.shiftKey ? redo() : undo(); undoToast(what ? `${e.shiftKey ? 'Redid' : 'Undid'} ${what}.` : e.shiftKey ? 'Nothing to redo.' : 'Nothing to undo.'); return; }
   if (meta && e.key === '0') { e.preventDefault(); zoomTo(1); return; }
@@ -1002,6 +1063,7 @@ window.addEventListener('keydown', (e) => {
     if (k === 'g') { if (e.shiftKey) toggleSnapToGrid(); else toggleGroupTabs(); }
     if (k === 'o') addCentered('preview');
     if (k === 'c') addCentered('compare');
+    if (k === 'm') toggleSlate();
     if (k === 'u') pickFiles();
     if (k === 'x') bus.emit('tool', 'cut');
     if (k === 'd') bus.emit('tool', 'pen');

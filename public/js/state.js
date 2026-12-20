@@ -5,6 +5,8 @@ export const state = {
   edges: {},
   groups: {},
   strokes: [],     // pen drawings on the canvas: { id, color, width, points: [[x, y], …] } in board coordinates
+  notes: { text: '', todos: [] }, // notes kept with a board: todos are { id, text, done }
+  slateOrder: [],  // the Slate's scenes in the order they were dragged to (slate.js): their keys
   view: { x: 0, y: 0, z: 1 },
   sel: new Set(),
   selEdge: null,
@@ -13,6 +15,15 @@ export const state = {
   project: null,   // { id, path, name, savedAt, savedHash } when a project folder is open
   dirty: false,
 };
+
+export const blankNotes = () => ({ text: '', todos: [] });
+// A board's notes as they are stored: nothing at all when there are none.
+const orderOut = () => (state.slateOrder.length ? state.slateOrder : undefined); // likewise the Slate's order
+const notesOut = () => (state.notes.text || state.notes.todos.length ? state.notes : undefined);
+function notesIn(d) {
+  const todos = Array.isArray(d?.todos) ? d.todos.filter((t) => t && typeof t.text === 'string' && t.text.trim()).map((t) => ({ id: String(t.id || uid()).replace(/[^\w-]/g, '') || uid(), text: t.text, done: !!t.done })) : [];
+  return { text: typeof d?.text === 'string' ? d.text : '', todos };
+}
 
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-3);
 
@@ -395,7 +406,7 @@ export function save(immediate = false, viewOnly = false) {
         if (d.status === 'running') d.status = 'idle';
         nodes[n.id] = { ...n, data: d };
       }
-      localStorage.setItem(KEY, JSON.stringify({ nodes, edges: state.edges, groups: state.groups, strokes: state.strokes, view: state.view, name: state.name, project: state.project }));
+      localStorage.setItem(KEY, JSON.stringify({ nodes, edges: state.edges, groups: state.groups, strokes: state.strokes, notes: notesOut(), slateOrder: orderOut(), view: state.view, name: state.name, project: state.project }));
       const dirty = state.project ? boardHash() !== state.project.savedHash : false;
       if (dirty !== state.dirty) { state.dirty = dirty; bus.emit('project'); }
       bus.emit('saved');
@@ -420,6 +431,8 @@ export function applyBoard(d) {
   state.edges = d.edges || {};
   state.groups = d.groups || {};
   state.strokes = Array.isArray(d.strokes) ? d.strokes : [];
+  state.notes = notesIn(d.notes);
+  state.slateOrder = Array.isArray(d.slateOrder) ? d.slateOrder.filter((k) => typeof k === 'string') : [];
   state.selGroup = null;
   state.project = d.project || null;
   state.view = d.view || { x: 0, y: 0, z: 1 };
@@ -445,14 +458,14 @@ export function applyBoard(d) {
 export function exportBoard() {
   const nodes = {};
   for (const n of Object.values(state.nodes)) nodes[n.id] = { ...n, data: forStore(n) };
-  return { version: 1, name: state.name, nodes, edges: state.edges, groups: state.groups, strokes: state.strokes, view: state.view };
+  return { version: 1, name: state.name, nodes, edges: state.edges, groups: state.groups, strokes: state.strokes, notes: notesOut(), slateOrder: orderOut(), view: state.view };
 }
 
 // Cheap content fingerprint (view excluded) used for the unsaved-changes indicator.
 export function boardHash() {
   const nodes = {};
   for (const n of Object.values(state.nodes)) { const d = forStore(n); delete d.status; nodes[n.id] = { x: n.x, y: n.y, w: n.w, data: d }; }
-  const str = JSON.stringify({ nodes, edges: state.edges, groups: state.groups, name: state.name, ink: state.strokes.map((s) => s.id) });
+  const str = JSON.stringify({ nodes, edges: state.edges, groups: state.groups, name: state.name, ink: state.strokes.map((s) => s.id), notes: notesOut(), slateOrder: orderOut() });
   let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
   return `${str.length}:${h}`;
 }

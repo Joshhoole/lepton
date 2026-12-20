@@ -42,7 +42,7 @@ function take() {
   const nodes = new Map(), edges = new Map();
   for (const n of Object.values(state.nodes)) nodes.set(n.id, ser(n));
   for (const e of Object.values(state.edges)) edges.set(e.id, JSON.stringify(e));
-  return { nodes, edges, groups: JSON.stringify(state.groups), strokes: state.strokes.slice(), name: state.name };
+  return { nodes, edges, groups: JSON.stringify(state.groups), strokes: state.strokes.slice(), scenes: JSON.stringify(state.slateOrder), name: state.name };
 }
 
 // ---------- who made a change ----------
@@ -81,7 +81,7 @@ bus.on('change', () => {
 });
 bus.on('node:remove', (n) => { if (!applying) removed.set(n.id, n); });
 // A result or a run is about to be deleted or restored by hand: what stood before must be exact, so settle up first.
-bus.on('history:run-edit', (id) => { commit(); runEdits.add(id); byUser = true; });
+bus.on('history:run-edit', (ids) => { commit(); for (const id of [].concat(ids)) runEdits.add(id); byUser = true; }); // one node, or several changed as one step
 
 // ---------- making a step ----------
 function commit() {
@@ -123,8 +123,9 @@ function compare(a, b, user) {
   for (const [id, json] of a.edges) if (!b.edges.has(id)) step.edges.push({ id, from: JSON.parse(json), to: null });
   if (a.groups !== b.groups) step.groups = { from: a.groups, to: b.groups };
   if (a.strokes.length !== b.strokes.length || a.strokes.some((s, i) => s !== b.strokes[i])) step.strokes = { from: a.strokes, to: b.strokes };
+  if (a.scenes !== b.scenes) step.scenes = { from: a.scenes, to: b.scenes };
   if (a.name !== b.name) step.name = { from: a.name, to: b.name };
-  return step.nodes.length || step.patches.length || step.edges.length || step.groups || step.strokes || step.name ? step : null;
+  return step.nodes.length || step.patches.length || step.edges.length || step.groups || step.strokes || step.scenes || step.name ? step : null;
 }
 
 // ---------- putting a step back, or doing it again ----------
@@ -173,6 +174,7 @@ function apply(step, dir) {
     // Groups, drawings, the board's name.
     if (step.groups) { state.groups = JSON.parse(back ? step.groups.from : step.groups.to); if (!state.groups[state.selGroup]) state.selGroup = null; }
     if (step.strokes) { state.strokes = (back ? step.strokes.from : step.strokes.to).slice(); bus.emit('strokes'); }
+    if (step.scenes) { state.slateOrder = JSON.parse(back ? step.scenes.from : step.scenes.to); bus.emit('slate'); }
     if (step.name) {
       state.name = back ? step.name.from : step.name.to;
       document.getElementById('board-name').textContent = state.name;
@@ -225,6 +227,7 @@ function describe(step) {
     return made || cut ? 'a change of connections' : 'a change of order';
   }
   if (step.strokes) return step.strokes.to.length < step.strokes.from.length ? 'erasing a drawing' : 'a drawing';
+  if (step.scenes) return 'reordering the scenes';
   if (step.name) return 'renaming the board';
   return 'a change';
 }

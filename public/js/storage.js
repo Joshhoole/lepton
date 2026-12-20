@@ -1,9 +1,10 @@
-// Storage sheet: what takes up space and the buttons that give it back. Two quiet jobs live here too: telling the
+// Settings → Storage: what takes up space and the buttons that give it back. Two quiet jobs live here too: telling the
 // server which files the open board uses (so nothing on an unsaved board is ever cleared), and storing freshly
 // generated PNGs as JPEG after a save.
 import { state, bus, save, boardHash } from './state.js';
 import { api } from './api.js';
 import { ask } from './dialog.js';
+import { openSettings, settingsTab } from './settings.js';
 import { exclusive, saveQuietly, adoptBoard, closeArchived, refresh as refreshProjects } from './projects.js';
 
 const $ = (s) => document.querySelector(s);
@@ -110,39 +111,33 @@ async function lighten(id, onProgress) {
 // After every save: new PNG results in that project become JPEGs, unless the user chose to keep PNG.
 bus.on('project:saved', async (id) => {
   if (prefs.imageFormat !== 'jpeg' || !id) return;
-  try { const r = await lighten(id); if (r.count && r.bytes > 20 * 1048576) toast(`Stored ${plural(r.count, 'image')} as JPEG, ${fmtBytes(r.bytes)} smaller.`, 'ok'); if (r.count && !sheet.hidden) refresh(); }
+  try { const r = await lighten(id); if (r.count && r.bytes > 20 * 1048576) toast(`Stored ${plural(r.count, 'image')} as JPEG, ${fmtBytes(r.bytes)} smaller.`, 'ok'); if (r.count && shown()) refresh(); }
   catch { /* housekeeping only: the project itself is saved */ }
 });
 
 // =====================================================================
-// The sheet
+// Settings → Storage
 // =====================================================================
-const sheet = $('#storage'), body = $('#storage-body');
+const body = $('#storage-body');
+const shown = () => settingsTab() === 'storage';
 let data = null, busy = false;
 const expanded = new Set();
 
-export async function openStorage() {
-  $('#settings').hidden = true; sheet.hidden = false;
-  if (!data) render();
-  await refresh();
-}
-const closeStorage = () => { if (!busy) sheet.hidden = true; };
-sheet.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeStorage));
-bus.on('open:storage', openStorage);
-$('#btn-storage')?.addEventListener('click', openStorage);
+bus.on('open:storage', () => openSettings('storage'));
+bus.on('settings:tab', (tab) => { if (tab !== 'storage') return; if (!data) render(); refresh(); });
 
 async function refresh() {
   try { data = await api.storage(); prefs = data.settings; }
   catch (e) { data = { error: e.status === 404 ? 'Restart Lepton to finish this update, then open Storage again.' : e.message }; }
-  if (!sheet.hidden) render();
+  if (shown()) render();
 }
 // Every button goes through here: one job at a time, the label shows it is working, and the numbers refresh after.
 async function run(btn, fn) {
-  if (busy) return; busy = true; sheet.classList.add('busy');
+  if (busy) return; busy = true; body.classList.add('busy');
   const label = btn.textContent; btn.textContent = 'Working…'; btn.classList.add('working');
   try { await fn((text) => { btn.textContent = text; }); }
   catch (e) { toast(e.message, 'err'); }
-  finally { busy = false; sheet.classList.remove('busy'); btn.textContent = label; btn.classList.remove('working'); await refresh(); }
+  finally { busy = false; body.classList.remove('busy'); btn.textContent = label; btn.classList.remove('working'); await refresh(); }
 }
 const isOpen = (id) => !!state.project && state.project.id === id;
 // A clean-up of the open project works on what is on disk, so save first and show the result after.

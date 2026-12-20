@@ -246,7 +246,6 @@ module.exports = {
   consoleUrl: 'https://aistudio.google.com/apikey',
   fields: [{ name: 'key', label: 'API key', placeholder: 'Add your API key', secret: true }],
   parseKey: (f) => (f.key || '').trim(),
-  keyHint: (k) => `${k.slice(0, 6)}…${k.slice(-4)}`,
   verify, listModels, generate, job, complete, price,
   accepts: { image: true, video: true, audio: true },
 };

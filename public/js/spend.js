@@ -1,11 +1,12 @@
 // Settings → Spending: what has been spent, from the record the server keeps of every finished run (pricing.js).
 import { api } from './api.js';
+import { bus } from './state.js';
 import { money } from './cost.js';
 import { toast } from './ui.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const settings = $('#settings'), box = $('#spend');
+const box = $('#spend');
 const KIND = { image: 'Image', video: 'Video', audio: 'Audio', llm: 'Text' };
 const when = (at) => {
   const d = new Date(at), now = new Date();
@@ -75,4 +76,4 @@ async function load() {
   try { draw(await api.spend()); }
   catch (e) { box.innerHTML = ''; box.appendChild(el('p', 'hint', e.message)); }
 }
-if (settings && box) new MutationObserver(() => { if (!settings.hidden) load(); }).observe(settings, { attributes: true, attributeFilter: ['hidden'] });
+bus.on('settings:tab', (tab) => { if (tab === 'spending') load(); });

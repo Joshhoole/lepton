@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.7.0 — 2026-12-20
+
+- **A progress bar on the Generate button.** While a picture, video or sound is being made, the button fills from left to right with a percentage, instead of a spinner.
+  - It is paced from how long that model has taken for you before, so it moves quickly at first, reaches about 90% around when that model usually finishes, then eases through the 90s. When the result arrives it fills to 100%.
+  - The time so far shows at the top of the node. Long runs show what is usual ("8:12 of ~11 min"), and a run past its usual time says "Longer than usual".
+  - Hover the button to see the range of times for that model. A model you haven't used yet starts from a typical time for pictures, video or sound.
+- **Meta Muse Image 2 and Muse Video 2.** Both are in the model list with a fal.ai key: images and edits with up to 10 references, and 4 to 30 second video with sound from text, a start frame, references or an existing clip, including carrying a clip on.
+  - Voice and music clips can be connected as references to Muse Video 2, and to any fal.ai model that takes them.
+  - `@image 1` and `@audio 1` in a prompt are passed on in the form Muse expects.
+  - The cost figure says when a connected clip is charged for too.
+  - Higgsfield and Kie.ai models are read from each provider, so Muse joins those lists when they offer it there.
+- **Grab a frame from a video.** In the viewer, pause a video and press **Grab frame** (or `G`): that frame becomes a picture on the board beside the video, full size, captioned with its moment, ready to generate from.
+  - The viewer stays open, so you can grab several. `,` and `.` step one frame at a time.
+  - New full-screen button in the viewer (or `F`, or double-click the video). Grab frame stays on screen in full screen.
+  - Works for uploaded videos and generated ones, including results still on the provider's server.
+- **The Slate.** Mark the results worth handing to an editor and find them all in one place.
+  - Rest the pointer on a picture, video or sound (on its node, in History, in a Preview or in the viewer) and mark it **Good**, **Maybe** or **So-so**. All three are takes; an unmarked result is left out. The same mark again takes it off.
+  - Takes are filed by **scene**: the group the node is in, or a scene picked by hand. Each scene numbers its takes V1, V2, V3 in the order they were marked.
+  - The **Slate** (dock, or `M`) shows every scene as a folder of its takes. Open a folder to see it as a grid, click a take to go to it on the board, rename a scene, or download one scene or all of them as a zip with a folder per scene.
+  - **Drag to reorder.** Drag a take along its scene or into another one, or drop it on Good, Maybe, So-so or New scene. Drag a scene's name to move the scene. The order is saved with the project, can be undone, and carries into the download.
+  - Trimming History, clearing it, or running a node many times never removes a marked take.
+  - Any video on the board can be marked, uploaded ones too.
+  - Quick with hundreds of clips: tiles are built as they come near, a clip is a still until the pointer rests on it, and marking one updates only its tile.
+  - Good, Maybe and So-so differ in shape as well as colour (full, half, ring).
+- **Settings is a window.** Connections, Spending, Storage, General and Shortcuts, each in its own section; nothing scrolls sideways. Each service is one row that opens for its details. Storage has moved in from its own sheet.
+- **Keys stay out of sight.** No part of a saved key is shown, or sent to the page; a key quoted back in a provider's error message is taken out.
+- **Board shortcuts wait while Settings is open.** Enter on a button there no longer runs the selected nodes behind it.
+- **Bigger downloads.** A zip can pass 4 GB, and Lepton keeps answering while a large one is made.
+- **Fixed:** undoing a scene rename now puts back every node's takes, not only the last one's.
+
 ## 0.6.5 — 2026-12-17
 
 - **Generations carry on through a disconnect.** A run is no longer lost when Lepton is closed, restarted or loses its connection while the provider is working.

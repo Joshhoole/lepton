@@ -37,6 +37,7 @@ export const api = {
   complete: (job_type, body) => req('POST', '/api/complete', { job_type, ...body }),
   estimate: (items) => req('POST', '/api/estimate', { items }),
   spend: () => req('GET', '/api/spend'),
+  timings: () => req('GET', '/api/timings'),
   spendClear: () => req('POST', '/api/spend/clear', {}),
   skills: () => req('GET', '/api/skills'),
   skillRead: (id) => req('GET', `/api/skills/read?id=${encodeURIComponent(id)}`),

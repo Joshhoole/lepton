@@ -70,7 +70,7 @@ async function providerModels(pid, force = false) {
 async function allModels(force = false) {
   const out = []; const errors = {};
   for (const pid of Object.keys(PROVIDERS)) {
-    try { const m = await providerModels(pid, force); if (m) out.push(...m); } catch (e) { errors[pid] = e.message; }
+    try { const m = await providerModels(pid, force); if (m) out.push(...m); } catch (e) { errors[pid] = hideKeys(e.message); }
   }
   return { models: out, errors };
 }
@@ -99,7 +99,7 @@ async function findModel(modelId) {
   return m;
 }
 
-// Some providers quote the key back when they refuse it, so anything that is
+// A key is never shown, whole or in part. Some providers quote the key back when they refuse it, so anything that is
 // one of the saved keys, is the key being tried, or looks like a key, is taken out of a message before it is sent.
 function hideKeys(text, trying = '') {
   let out = String(text ?? '');
@@ -115,8 +115,8 @@ async function providerStatus(pid) {
   try {
     const models = await providerModels(pid);
     const count = (t) => models.filter((m) => m.type === t).length;
-    return { ...base, connected: true, keyHint: p.keyHint(key), models: models.length, counts: { image: count('image'), video: count('video'), audio: count('audio'), llm: count('llm') } };
-  } catch (e) { return { ...base, connected: false, keyHint: p.keyHint(key), error: e.message, code: e.code }; }
+    return { ...base, connected: true, models: models.length, counts: { image: count('image'), video: count('video'), audio: count('audio'), llm: count('llm') } };
+  } catch (e) { return { ...base, connected: false, error: hideKeys(e.message), code: e.code }; }
 }
 
 // =====================================================================
@@ -483,36 +483,59 @@ function readZip(buf) {
 // =====================================================================
 const ZIP_DIR = path.join(ROOT, '.cache', 'zips');
 const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
-function crc32(buf) { let c = 0xffffffff; for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
-function writeZip(dest, entries) {
-  const fd = fs.openSync(dest, 'w'); let offset = 0; const central = [];
-  const now = new Date();
+// Carries on from `crc`, so a file can be read a piece at a time. Newer versions of Node do this far faster themselves.
+const zlibCrc = require('zlib').crc32;
+function crc32(buf, crc = 0) { if (zlibCrc) return zlibCrc(buf, crc); let c = (crc ^ 0xffffffff) >>> 0; for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+// A plain zip, nothing compressed (pictures and clips already are). Files are copied a piece at a time, so Lepton goes
+// on answering while a big one is made; the larger "zip64" numbers are used only where a file or the zip passes 4 GB.
+async function writeZip(dest, entries) {
+  const MAX = 0xffffffff, now = new Date();
   const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
   const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  const out = await fs.promises.open(dest, 'w'); let offset = 0; const central = [];
+  const put = async (buf) => { await out.write(buf, 0, buf.length, offset); offset += buf.length; };
+  const big = (nums) => { const b = Buffer.alloc(4 + nums.length * 8); b.writeUInt16LE(1, 0); b.writeUInt16LE(nums.length * 8, 2); nums.forEach((n, i) => b.writeBigUInt64LE(BigInt(n), 4 + i * 8)); return b; };
+  const header = (name, crc, size) => {
+    const extra = size >= MAX ? big([size, size]) : Buffer.alloc(0), h = Buffer.alloc(30);
+    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(extra.length ? 45 : 20, 4); h.writeUInt16LE(0x0800, 6); h.writeUInt16LE(0, 8);
+    h.writeUInt16LE(dosTime, 10); h.writeUInt16LE(dosDate, 12); h.writeUInt32LE(crc, 14);
+    h.writeUInt32LE(Math.min(size, MAX), 18); h.writeUInt32LE(Math.min(size, MAX), 22); h.writeUInt16LE(name.length, 26); h.writeUInt16LE(extra.length, 28);
+    return Buffer.concat([h, name, extra]);
+  };
+  let done = false;
   try {
+    const piece = Buffer.allocUnsafe(1 << 20);
     for (const e of entries) {
-      const data = fs.readFileSync(e.abs); const name = Buffer.from(e.name, 'utf8'); const crc = crc32(data);
-      if (data.length > 0xfffffffe || offset > 0xfffffffe) throw new ApiError('This selection is larger than 4 GB; download it in smaller batches.');
-      const lh = Buffer.alloc(30);
-      lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0x0800, 6); lh.writeUInt16LE(0, 8);
-      lh.writeUInt16LE(dosTime, 10); lh.writeUInt16LE(dosDate, 12); lh.writeUInt32LE(crc, 14);
-      lh.writeUInt32LE(data.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(name.length, 26); lh.writeUInt16LE(0, 28);
-      fs.writeSync(fd, lh); fs.writeSync(fd, name); fs.writeSync(fd, data);
-      const ch = Buffer.alloc(46);
-      ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(0x0800, 8); ch.writeUInt16LE(0, 10);
-      ch.writeUInt16LE(dosTime, 12); ch.writeUInt16LE(dosDate, 14); ch.writeUInt32LE(crc, 16);
-      ch.writeUInt32LE(data.length, 20); ch.writeUInt32LE(data.length, 24); ch.writeUInt16LE(name.length, 28);
-      ch.writeUInt32LE(0, 30); ch.writeUInt32LE(0, 34); ch.writeUInt32LE(0, 38); ch.writeUInt32LE(offset, 42);
-      central.push(Buffer.concat([ch, name]));
-      offset += 30 + name.length + data.length;
+      const from = await fs.promises.open(e.abs, 'r');
+      try {
+        const name = Buffer.from(e.name, 'utf8'), start = offset, want = (await from.stat()).size;
+        await put(header(name, 0, want)); // the checksum is known only once the file has been read
+        let crc = 0, size = 0;
+        while (size < want) { const { bytesRead } = await from.read(piece, 0, Math.min(piece.length, want - size), size); if (!bytesRead) break; const part = piece.subarray(0, bytesRead); crc = crc32(part, crc); size += bytesRead; await put(part); }
+        if (size !== want) throw new ApiError(`${path.basename(e.abs)} changed while it was being read. Try again.`);
+        const h = header(name, crc, size); await out.write(h, 0, h.length, start);
+        const nums = []; if (size >= MAX) nums.push(size, size); if (start >= MAX) nums.push(start);
+        const extra = nums.length ? big(nums) : Buffer.alloc(0), c = Buffer.alloc(46);
+        c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(extra.length ? 45 : 20, 4); c.writeUInt16LE(extra.length ? 45 : 20, 6); c.writeUInt16LE(0x0800, 8); c.writeUInt16LE(0, 10);
+        c.writeUInt16LE(dosTime, 12); c.writeUInt16LE(dosDate, 14); c.writeUInt32LE(crc, 16);
+        c.writeUInt32LE(Math.min(size, MAX), 20); c.writeUInt32LE(Math.min(size, MAX), 24); c.writeUInt16LE(name.length, 28); c.writeUInt16LE(extra.length, 30);
+        c.writeUInt32LE(Math.min(start, MAX), 42);
+        central.push(Buffer.concat([c, name, extra]));
+      } finally { await from.close(); }
     }
-    const cd = Buffer.concat(central);
-    fs.writeSync(fd, cd);
-    const end = Buffer.alloc(22);
-    end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
-    end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
-    fs.writeSync(fd, end);
-  } finally { fs.closeSync(fd); }
+    const list = Buffer.concat(central), at = offset; await put(list);
+    if (at + list.length >= MAX || entries.length >= 0xffff) {
+      const z = Buffer.alloc(76), n = BigInt(entries.length);
+      z.writeUInt32LE(0x06064b50, 0); z.writeBigUInt64LE(44n, 4); z.writeUInt16LE(45, 12); z.writeUInt16LE(45, 14);
+      z.writeBigUInt64LE(n, 24); z.writeBigUInt64LE(n, 32); z.writeBigUInt64LE(BigInt(list.length), 40); z.writeBigUInt64LE(BigInt(at), 48);
+      z.writeUInt32LE(0x07064b50, 56); z.writeBigUInt64LE(BigInt(offset), 64); z.writeUInt32LE(1, 72);
+      await put(z);
+    }
+    const end = Buffer.alloc(22), n = Math.min(entries.length, 0xffff);
+    end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(n, 8); end.writeUInt16LE(n, 10);
+    end.writeUInt32LE(Math.min(list.length, MAX), 12); end.writeUInt32LE(Math.min(at, MAX), 16);
+    await put(end); done = true;
+  } finally { await out.close(); if (!done) fs.promises.unlink(dest).catch(() => {}); } // a half-made zip is not left behind
 }
 // A project media URL (/projects/<id>/media/<file>) as a file on disk, or null. Never resolves outside the media folder.
 function projectMediaFile(u) {
@@ -547,7 +570,7 @@ function fail(res, e) {
   if (e instanceof SyntaxError) e = new ApiError('That request could not be read.', { code: 'BAD_REQUEST', status: 400 });
   const code = e.code || 'ERROR';
   const map = { API_AUTH: 401, NO_API_KEY: 401, BAD_KEY: 400, API_CREDITS: 402, NO_MODEL: 404, RATE_LIMIT: 429, PROMPT_TOO_LONG: 400 };
-  send(res, map[code] || (e.status >= 400 && e.status < 600 ? e.status : 500), { error: e.message || String(e), code });
+  send(res, map[code] || (e.status >= 400 && e.status < 600 ? e.status : 500), { error: hideKeys(e.message || String(e)), code });
 }
 // More than `limit` is refused with an answer the page can show. The rest of what was sent is read and thrown away
 // first: cutting the connection instead leaves the browser with "failed to fetch" and no reason.
@@ -617,12 +640,15 @@ const pricing = require('./pricing.js')({
   ROOT, PROVIDERS, keyFor, findModel, send, fail, readJson,
   skillChars: (ids) => ids.reduce((n, id) => { try { const s = readSkill(String(id)); return n + (s ? s.chars : 0); } catch { return n; } }, 0),
 });
-settleJob = pricing.settle;
+// How long runs take (timings.js), for the progress shown on a running node.
+const timings = require('./timings.js')({ ROOT, send });
+settleJob = (j) => { pricing.settle(j); timings.note(j); };
 
 const routes = {
   ...storage.routes,
   ...thumbs.routes,
   ...pricing.routes,
+  ...timings.routes,
   'GET /api/status': async (req, res) => {
     const providers = await Promise.all(Object.keys(PROVIDERS).map(providerStatus));
     const models = providers.reduce((n, p) => n + (p.models || 0), 0);
@@ -673,7 +699,7 @@ const routes = {
       checkPromptLength(m, params);
       const p = PROVIDERS[m.provider];
       const n = Math.max(1, Math.min(4, Number(count) || 1));
-      const records = Array.from({ length: n }, () => newJob('generate', m.provider, { model: job_type }));
+      const records = Array.from({ length: n }, () => newJob('generate', m.provider, { model: job_type, shape: timings.shapeOf(params) }));
       runGeneration(records, p, keyFor(m.provider), job_type, params, medias, n, m);
       // What each result is expected to cost, for the spending record. Worked out alongside the run, never in its way.
       pricing.quote({ job_type, params, medias, count: 1 }).then((c) => { if (!c) return; for (const rec of records) { rec.cost = c; settleJob(rec); } saveJobs(); });
@@ -886,13 +912,15 @@ const routes = {
           const abs = await resolveToFile(f.url);
           let base = String(f.name || path.basename(abs)).replace(/[\\/:*?"<>|]+/g, '-').trim() || path.basename(abs);
           if (!path.extname(base)) base += path.extname(abs);
-          let n = base, k = 2; while (used.has(n.toLowerCase())) n = `${path.basename(base, path.extname(base))} (${k++})${path.extname(base)}`;
+          // Folders inside the zip, outermost first (the Slate asks for them). Each is one plain name: nothing can climb out.
+          const dir = (Array.isArray(f.folder) ? f.folder : []).slice(0, 4).map((d) => String(d).replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-').replace(/^[. ]+|[. ]+$/g, '').slice(0, 80)).filter(Boolean).map((d) => `${d}/`).join('');
+          let n = dir + base, k = 2; while (used.has(n.toLowerCase())) n = `${dir}${path.basename(base, path.extname(base))} (${k++})${path.extname(base)}`;
           used.add(n.toLowerCase()); entries.push({ abs, name: n });
         } catch (e) { skipped.push(`${f.name || f.url}: ${e.message}`); }
       }
       if (!entries.length) throw new ApiError(skipped[0] || 'None of the files could be read.');
       const id = crypto.randomBytes(8).toString('hex');
-      writeZip(path.join(ZIP_DIR, `${id}.zip`), entries);
+      await writeZip(path.join(ZIP_DIR, `${id}.zip`), entries);
       const safe = String(name).replace(/[^\w .\-]+/g, '_').slice(0, 80) || 'lepton';
       send(res, 200, { url: `/api/zip/get?id=${id}&name=${encodeURIComponent(safe)}`, count: entries.length, skipped, bytes: fs.statSync(path.join(ZIP_DIR, `${id}.zip`)).size });
     } catch (e) { fail(res, e); }
